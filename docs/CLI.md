@@ -1,8 +1,8 @@
 # 0ps CLI guide
 
-[Project overview and npm verification](../README.md) · [Permissions and data flow](../SECURITY.md) · [Original bilingual npm README](../device-agent/README.md) · [Deutsch](../device-agent/README.md#deutsch)
+[Project overview and npm verification](../README.md) · [Permissions and data flow](../SECURITY.md) · [npm quick start](../device-agent/README.md) · [Deutsch](CLI.de.md)
 
-This guide covers `@0ps/mcp` 0.4.70. You need Node.js 20 or later with npm. Use your own 0ps account for personal devices and team projects. Guests can receive support without an account.
+This guide covers the agent in this checkout. You need Node.js 20 or later with npm. Use your own 0ps account for personal devices and team projects. Guests can receive support without an account.
 
 [Connect a device](#connect-a-device) · [Manage access](#manage-access) · [Projects and teams](#projects-and-teams) · [Get support](#get-support) · [Watch activity](#watch-activity) · [Stop a command](#stop-a-command) · [Recover files](#recover-files) · [Update the agent](#update-the-agent) · [Terminal display](#terminal-display) · [Search source files](#search-source-files)
 
@@ -14,7 +14,7 @@ Open a terminal on the computer you want to connect. For a first test, choose a 
 npx @0ps/mcp
 ```
 
-In Windows Command Prompt and PowerShell, use `npx.cmd @0ps/mcp`. This also works if PowerShell blocks `npx.ps1`. You can keep your execution policy as it is. To run the exact version covered here, use `npx @0ps/mcp@0.4.70`.
+In Windows Command Prompt and PowerShell, use `npx.cmd @0ps/mcp`. This also works if PowerShell blocks `npx.ps1`. You can keep your execution policy as it is. To verify an installed version, use the matching [release tag](https://github.com/Aimtaim/0ps-mcp/tags).
 
 1. Press **Enter** for **My devices**. For one folder, choose [Projects](#connect-one-folder-in-the-browser). The other choices are **Team devices** and **Support**.
 2. Check the suggested folder before pressing **Enter**, or enter the path to an existing folder.
@@ -129,6 +129,10 @@ This snapshot opens no files and tests no writes. Check filesystem permissions, 
 **Upgrade agents older than 0.4.49 before reusing a startup service.** Older agents can make removed folders available again. Verify the running version in `open devices`.
 
 ## Projects and teams
+
+### Save an attachment from team chat
+
+Open a file preview, choose **Save to project**, then select a project with active write access and a destination folder. Confirm the new file on the team device. Existing files are never overwritten. Images, PDFs and supported media require agent 0.4.70 or later. The limit is 1 MB per file. Browsing folders and saving files count towards the tool quota. Deleting the chat message leaves the project copy in place.
 
 ### Connect one folder in the browser
 
@@ -245,6 +249,14 @@ With Node.js installed, the launcher works after the npm cache is cleared. Gatew
 - `uninstall` removes autostart and keeps your pairing. Adding `--purge` also deletes the local configuration and token. Use `open devices` to check the pairing at the gateway.
 - To update just the local CLI, finish tasks, stop the agent and run `npx @0ps/mcp@latest setup`. The agent checks the signature and asks before replacing its copy.
 - `setup remove` removes the launcher. It removes program files only if they match an independent copy of the same version. Pairing, startup and fonts stay in place. Use `--logo-remove` separately for fonts.
+
+### Windows startup
+
+Use `npx.cmd @0ps/mcp install` to start 0ps when you sign in to Windows. The task uses your current Windows account with limited privileges. Its name in Task Scheduler is still `LocalBridge` for compatibility.
+
+Running `install` again does not start, enable or replace an existing task. If 0ps confirms that your CLI task is disabled, open **Task Scheduler**, select **LocalBridge** and check the account, sign-in trigger and program path. Choose **Enable** only if they match your installation and you want 0ps to start at your next sign-in.
+
+If 0ps cannot confirm the task belongs to this profile, leave it unchanged. An older trigger may have no user assigned. You can still run `npx.cmd @0ps/mcp` in a terminal while you check the task.
 
 ## Update the agent
 

@@ -4,7 +4,7 @@
 
 0ps lets you give an AI chat access to selected folders on your computer through the Model Context Protocol (MCP). Before connecting a device, you can inspect the agent, review its permissions and compare a local build with the package published on npm.
 
-[Source code](device-agent/src/) · [Permissions and data flow](SECURITY.md) · [CLI guide](docs/CLI.md) · [@0ps/mcp 0.4.70 on npm](https://www.npmjs.com/package/@0ps/mcp/v/0.4.70) · [Apache-2.0](LICENSE)
+[Source code](device-agent/src/) · [Permissions and data flow](SECURITY.md) · [CLI guide](docs/CLI.md) · [@0ps/mcp 0.4.71 on npm](https://www.npmjs.com/package/@0ps/mcp/v/0.4.71) · [Apache-2.0](LICENSE)
 
 <a name="0ps-im-terminal"></a>
 
@@ -36,7 +36,7 @@ When you ask to read a file, the agent receives the request from the gateway. It
 
 ## Verify the npm package
 
-Use a fresh checkout of the 0.4.70 source. To verify the version shown in the videos, use the [v0.4.68 source and verification script](https://github.com/Aimtaim/0ps-mcp/tree/v0.4.68).
+Use a fresh checkout of the 0.4.71 source. To verify the version shown in the videos, use the [v0.4.68 source and verification script](https://github.com/Aimtaim/0ps-mcp/tree/v0.4.68).
 
 We tested these steps with Node.js 22.19.0, npm 11.6.0 and Python 3. You can run the comparison without a 0ps account. Review [package.json](device-agent/package.json), [package-lock.json](device-agent/package-lock.json) and [verify.py](verify.py) first.
 
@@ -44,19 +44,21 @@ Run these commands from the repository root.
 
 ```sh
 npm ci --prefix device-agent --ignore-scripts --no-audit --no-fund
-npm pack --ignore-scripts --registry=https://registry.npmjs.org/ @0ps/mcp@0.4.70
-python3 verify.py 0ps-mcp-0.4.70.tgz
+npm pack --ignore-scripts --registry=https://registry.npmjs.org/ @0ps/mcp@0.4.71
+python3 verify.py 0ps-mcp-0.4.71.tgz
 ```
 
 On Windows, use `npm.cmd` and `py -3` if needed. The script checks the archive’s SHA-512 digest, compiles the source into an empty temporary directory and compares all 89 JavaScript files plus `package.json`, `README.md` and `LICENSE` byte for byte. It exits with an error if any file differs. The script does not start the agent.
 
-You can independently check the expected digest in the `dist.integrity` field of the [npm metadata](https://registry.npmjs.org/@0ps%2Fmcp/0.4.70).
+You can independently check the expected digest in the `dist.integrity` field of the [npm metadata](https://registry.npmjs.org/@0ps%2Fmcp/0.4.71).
 
 ```text
-sha512-eT9/2kTzm6hJyahAUgjbIHwmptWcF5xFIO6Sn/iziTNWAn8N4SjirlUP+zWx/XJp8vILuZY39qOCkUUG7SGsNQ==
+sha512-8Cl4dSg0NEpqZJV7u6CTRMFyTFipgAhZZflrWC/c8rn+yuVxAQVXQVz2R4KHjZ+/NiQfDa6xd2VBUw+4fdxsOA==
 ```
 
 A match covers the files shipped in this version of the npm package. Separately installed dependencies and the hosted gateway fall outside this check. Each new version needs its own comparison. A full security review also requires examining what the code does.
+
+**Verifying 0.4.70?** The English and German READMEs at that tag display the previous version’s digest. The [verification script at v0.4.70](https://github.com/Aimtaim/0ps-mcp/blob/v0.4.70/verify.py) contains the correct value for that release.
 
 ## Run the tests
 
@@ -67,6 +69,8 @@ npm test
 ```
 
 The tests create temporary files, start local processes and sometimes open local network connections. The original package manifest also lists `test:gateway`, which requires an internal server environment and runs separately. The [manual GitHub workflow](.github/workflows/verify.yml) runs the verification steps with read-only repository access.
+
+You can also [inspect the npm upload locally](release/README.md). This checks the package and outgoing metadata against a test registry on your computer. The public registry adds publisher details separately.
 
 ## What this release includes
 

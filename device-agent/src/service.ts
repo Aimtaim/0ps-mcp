@@ -24,6 +24,7 @@ export const SYSTEMD_UNIT = "localbridge.service";
 export const SYSTEMD_UNIT_CANDIDATES = [SYSTEMD_UNIT, "localbridge-agent.service"];
 export const LAUNCHD_LABEL = "ch.0ps.localbridge";
 export const WINDOWS_TASK = "LocalBridge";
+const WINDOWS_TASK_STARTED = `Die Aufgabe "${WINDOWS_TASK}" startet 0ps bei der Anmeldung.`;
 
 function agentArgs(spec: ServiceSpec): string[] {
   return [spec.agentPath, "run", "--gateway", spec.gateway, "--config", spec.configPath];
@@ -84,25 +85,72 @@ export function windowsTaskArguments(spec: ServiceSpec): string {
 }
 
 export const WINDOWS_TASK_SETTINGS = "$settings = New-ScheduledTaskSettingsSet -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit (New-TimeSpan -Seconds 0)";
+// CLI and account setup must create the same personal login task. A trigger
+// without a user cannot safely be re-enabled by the account controls.
+export const WINDOWS_TASK_LOGIN = [
+  "$trigger = New-ScheduledTaskTrigger -AtLogOn -User $me.Name",
+  "$principal = New-ScheduledTaskPrincipal -UserId $me.Name -LogonType Interactive -RunLevel Limited",
+  WINDOWS_TASK_SETTINGS,
+] as const;
 
-/**
- * PowerShell-Script, das die Scheduled Task registriert (bei Anmeldung,
- * Neustart bei Fehler). Registrierung von Hand:
- *   powershell -ExecutionPolicy Bypass -File <dieses Script>
- */
+// Pure predicate shared by CLI install and account controls. Read/disable may
+// recognize legacy paths or a missing trigger user. Enable and install may not.
+export const WINDOWS_TASK_MATCH = [
+  "function OwnAccount($user) { return ($user -is [string] -and $user -and ($user -eq $me.Name -or $user -eq $me.User.Value)) }",
+  "function Test-PersonalTask($t, $strict) {",
+  "  if (@($t).Count -ne 1 -or $t.TaskPath -ne '\\' -or $t.TaskName -ne $name -or",
+  "      $t.Actions.Count -ne 1 -or $t.Triggers.Count -ne 1 -or",
+  "      !(OwnAccount $t.Principal.UserId) -or $t.Principal.LogonType -ne 'Interactive' -or",
+  "      $t.Principal.RunLevel -ne 'Limited') { return $false }",
+  "  $tr = $t.Triggers[0]; $a = $t.Actions[0]",
+  "  if ($tr.CimClass.CimClassName -ne 'MSFT_TaskLogonTrigger' -or !$tr.Enabled -or",
+  "      ($tr.UserId -and !(OwnAccount $tr.UserId))) { return $false }",
+  "  $current = $a.Execute -eq $node -and $a.Arguments -ceq $arguments",
+  "  if ($strict) { return ($current -and (OwnAccount $tr.UserId) -and",
+  "      $a.CimClass.CimClassName -eq 'MSFT_TaskExecAction' -and !$a.WorkingDirectory) }",
+  "  $tail = $arguments.Substring($arguments.IndexOf('\" \"run\"'))",
+  "  return ($current -or ($a.Execute -match '\\\\node\\.exe$' -and $a.Arguments -match '^\"[^\"]+\\\\agent\\.js\" \"run\"' -and $a.Arguments.EndsWith($tail, [StringComparison]::Ordinal)))",
+  "}",
+] as const;
+
+export function windowsTaskLookup(spec: ServiceSpec): string[] {
+  // Windows PowerShell also treats typographic quotes as string delimiters.
+  if ([...agentArgs(spec), spec.nodePath].some(s => /[\p{Cc}"\u2018-\u201f]/u.test(s))) throw Error("unsupported Windows task path");
+  return [
+    "$ErrorActionPreference = 'Stop'",
+    "$name = " + psQuote(WINDOWS_TASK),
+    "$me = [Security.Principal.WindowsIdentity]::GetCurrent()",
+    "$node = " + psQuote(spec.nodePath),
+    "$arguments = " + psQuote(windowsTaskArguments(spec)),
+    ...WINDOWS_TASK_MATCH,
+    "try { $t = Get-ScheduledTask -TaskName $name -TaskPath '\\' }",
+    "catch { if ($_.CategoryInfo.Category -ne 'ObjectNotFound') { throw }; $t = $null }",
+  ];
+}
+
+function windowsInstallCheck(spec: ServiceSpec): string[] {
+  return [
+    ...windowsTaskLookup(spec),
+    "if ($null -ne $t) {",
+    "  if (!(Test-PersonalTask $t $true)) { 'conflict'; return }",
+    "  if ($t.Settings.Enabled) { 'existing' } else { 'disabled' }",
+    "  return",
+    "}",
+  ];
+}
+
+// Register and start only a new task. Repeating install must not replace,
+// start, stop or enable an existing task, including a prior CLI installation.
 export function windowsTaskScript(spec: ServiceSpec): string {
-  const argLine = windowsTaskArguments(spec);
   return [
     "# Geplante Aufgabe für den 0ps-Autostart registrieren.",
     "# Von Hand ausführen:  powershell -ExecutionPolicy Bypass -File install-task.ps1",
-    "$ErrorActionPreference = 'Stop'",
-    `$action = New-ScheduledTaskAction -Execute ${psQuote(spec.nodePath)} -Argument ${psQuote(argLine)}`,
-    "$trigger = New-ScheduledTaskTrigger -AtLogOn",
-    WINDOWS_TASK_SETTINGS,
-    `Register-ScheduledTask -TaskName ${psQuote(WINDOWS_TASK)} -Action $action -Trigger $trigger -Settings $settings -Force | Out-Null`,
-    `Stop-ScheduledTask -TaskName ${psQuote(WINDOWS_TASK)} -ErrorAction SilentlyContinue`,
-    `Start-ScheduledTask -TaskName ${psQuote(WINDOWS_TASK)}`,
-    `Write-Host 'Die Aufgabe "${WINDOWS_TASK}" startet 0ps bei der Anmeldung.'`,
+    ...windowsInstallCheck(spec),
+    "$action = New-ScheduledTaskAction -Execute $node -Argument $arguments",
+    ...WINDOWS_TASK_LOGIN,
+    "$created = Register-ScheduledTask -TaskName $name -TaskPath '\\' -Action $action -Trigger $trigger -Settings $settings -Principal $principal",
+    "Start-ScheduledTask -InputObject $created",
+    `Write-Host ${psQuote(WINDOWS_TASK_STARTED)}`,
     "",
   ].join("\r\n");
 }
@@ -123,12 +171,39 @@ const run: Runner = (cmd, args) =>
     execFile(cmd, args, { timeout: 30_000 }, (err, stdout) => {
       // systemctl is-enabled gibt z. B. "transient" mit Exit 1 aus:
       // Ausgabe zaehlt, nicht nur der Exit-Code.
-      if (err && !String(stdout).trim()) rejectP(err);
+      if (err && (cmd === "powershell.exe" || !String(stdout).trim())) rejectP(err);
       else resolveP({ stdout: String(stdout) });
     });
   });
 
-export interface ServiceResult { ok: boolean; messages: string[] }
+type TaskIssue = "task_conflict" | "task_disabled" | "task_unavailable";
+export interface ServiceResult { ok: boolean; messages: string[]; issue?: TaskIssue }
+
+function taskIssue(state: string): TaskIssue {
+  return state === "conflict" ? "task_conflict" : state === "disabled" ? "task_disabled" : "task_unavailable";
+}
+
+// Refuse a known conflict before pairing or writing an app copy. A later
+// registration must still check again because the task can change meanwhile.
+export async function windowsInstallIssue(spec: ServiceSpec, runner: Runner = run): Promise<TaskIssue | undefined> {
+  try {
+    const script = [...windowsInstallCheck(spec), "'missing'"].join("\r\n");
+    const { stdout } = await runner("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script]);
+    const state = stdout.trim();
+    return state === "missing" || state === "existing" ? undefined : taskIssue(state);
+  } catch { return "task_unavailable"; }
+}
+
+export function windowsInstallHint(issue: TaskIssue | undefined, lang: CliLang): string {
+  if (issue === "task_disabled") return lang === "de"
+    ? "Die 0ps-Aufgabe «LocalBridge» ist deaktiviert. Prüfe in der Windows-Aufgabenplanung Konto und Programmpfad. Wähle dort bei Bedarf «Aktivieren» für die nächste Anmeldung."
+    : "The 0ps task “LocalBridge” is disabled. Check its account and program path in Windows Task Scheduler. Choose Enable there if you want it to run at your next sign-in.";
+  if (issue === "task_conflict") return lang === "de"
+    ? "Die Aufgabe «LocalBridge» ist diesem Konto und Profil nicht eindeutig zugeordnet. Sie blieb unverändert. Prüfe die Aufgabenplanung."
+    : "The existing “LocalBridge” task does not uniquely match this account and profile. It was left unchanged. Check Task Scheduler.";
+  return lang === "de" ? "Prüfe die 0ps-Aufgabe «LocalBridge» in der Aufgabenplanung."
+    : "Check the 0ps task “LocalBridge” in Task Scheduler.";
+}
 
 export async function installService(
   platform: string,
@@ -138,7 +213,8 @@ export async function installService(
   runner: Runner = run,
 ): Promise<ServiceResult> {
   const file = serviceFilePath(platform, home, env);
-  const content = platform === "win32" ? windowsTaskScript(spec)
+  // Windows PowerShell 5.1 needs a BOM to read non-ASCII paths as UTF-8.
+  const content = platform === "win32" ? "\uFEFF" + windowsTaskScript(spec)
     : platform === "darwin" ? launchdPlist(spec)
     : systemdUnit(spec);
   await mkdir(dirname(file), { recursive: true });
@@ -178,8 +254,14 @@ export async function installService(
   if (platform === "win32") {
     try {
       const { stdout } = await runner("powershell.exe",
-        ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", file]);
-      if (stdout.trim()) messages.push(stdout.trim());
+        ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", file]);
+      const state = stdout.trim();
+      if (state === "existing") return { ok: true, messages: [...messages, "0ps-Autostart bereits eingerichtet."] };
+      if (state === "conflict" || state === "disabled") {
+        messages.push("Die vorhandene Aufgabe wurde nicht geändert.");
+        return { ok: false, messages, issue: taskIssue(state) };
+      }
+      if (state !== WINDOWS_TASK_STARTED) throw Error("unexpected task result");
       messages.push(`0ps-Aufgabe "${WINDOWS_TASK}" registriert und gestartet.`);
       return { ok: true, messages };
     } catch {

@@ -1,4 +1,4 @@
-"""Rebuild only the TypeScript output and compare it with the pinned npm archive."""
+"""Check release references and compare a clean TypeScript build with the pinned npm archive."""
 import argparse
 import base64
 import hashlib
@@ -12,9 +12,53 @@ import tarfile
 import tempfile
 
 ROOT = Path(__file__).resolve().parent / "device-agent"
-VERSION = "0.4.70"
-SRI = "sha512-KVhxRCLHY4XIPsX1ddVokii23D5aFYCaEMuIRqTPwjSC/n4MeDpklJOc5Ch6oZzmZa7EMZbDTjWJOL7nh6Z1+Q=="
+VERSION = "0.4.71"
+SRI = "sha512-8Cl4dSg0NEpqZJV7u6CTRMFyTFipgAhZZflrWC/c8rn+yuVxAQVXQVz2R4KHjZ+/NiQfDa6xd2VBUw+4fdxsOA=="
 META = {"LICENSE", "README.md", "package.json"}
+
+
+def check_package(package, label):
+    if (not isinstance(package, dict) or package.get("name") != "@0ps/mcp"
+            or package.get("version") != VERSION):
+        raise ValueError(f"{label} must identify @0ps/mcp@{VERSION}.")
+
+
+def check_release(root=ROOT):
+    """Check the release pins without executing project code or contacting npm."""
+    repo = root.parent
+    check_package(json.loads((root / "package.json").read_bytes()), "package.json")
+    lock = json.loads((root / "package-lock.json").read_bytes())
+    check_package(lock, "package-lock.json")
+    packages = lock.get("packages")
+    check_package(packages.get("") if isinstance(packages, dict) else None,
+                  'package-lock.json packages[""]')
+
+    def check_pins(path, pins):
+        text = path.read_text(encoding="utf-8")
+        for label, pattern, expected in pins:
+            if re.findall(pattern, text, re.MULTILINE) != [expected]:
+                raise ValueError(f"{path.relative_to(repo)} must contain one matching {label}.")
+
+    check_pins(root / "src/permissions.ts", [
+        ("AGENT_VERSION", r'^export const AGENT_VERSION = "([^"]+)";$', VERSION),
+    ])
+    commands = [
+        ("npm pack command", r"^[ \t]*npm pack(?: +--\S+)* +@0ps/mcp@(\S+)[ \t]*$", VERSION),
+        ("archive command", r"^[ \t]*python3 verify\.py +0ps-mcp-(\S+)\.tgz[ \t]*$", VERSION),
+    ]
+    check_pins(repo / ".github/workflows/verify.yml", commands)
+    # Only check the release references. The videos document an earlier version.
+    for suffix in (".md", ".de.md"):
+        check_pins(repo / ("SECURITY" + suffix), [
+            ("package version", r"`@0ps/mcp@([^`\s]+)`", VERSION),
+        ])
+        check_pins(repo / ("README" + suffix), commands + [
+            ("npm label", r"\[@0ps/mcp (\S+)", VERSION),
+            ("npm link", r"https://www\.npmjs\.com/package/@0ps/mcp/v/([^\s)]+)", VERSION),
+            ("metadata link", r"https://registry\.npmjs\.org/@0ps%2[Ff]mcp/([^\s)]+)", VERSION),
+            ("checkout version", r"(?i:\bcheckout\b)[^\n\d]*(\d+\.\d+\.\d+(?:[-+][\w.-]+)?)", VERSION),
+            ("SHA-512 digest", r"^[ \t]*(sha512-\S+)[ \t]*$", SRI),
+        ])
 
 
 def verified_files(archive):
@@ -33,13 +77,12 @@ def verified_files(archive):
             files[name] = tar.extractfile(entry).read()
     if len(files) != 92 or not META.issubset(files):
         raise ValueError("Expected 89 modules and 3 metadata files.")
-    pkg = json.loads(files["package.json"])
-    if pkg.get("name") != "@0ps/mcp" or pkg.get("version") != VERSION:
-        raise ValueError("Unexpected name or release.")
+    check_package(json.loads(files["package.json"]), "Archived package.json")
     return files
 
 
 def compare(archive, root=ROOT):
+    check_release(root)
     published = verified_files(archive)
     tsc = root / "node_modules/typescript/bin/tsc"
     if not tsc.is_file():
@@ -63,7 +106,7 @@ def compare(archive, root=ROOT):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("archive", type=Path, help="Original @0ps/mcp@0.4.70 npm .tgz")
+    parser.add_argument("archive", type=Path, help=f"Original @0ps/mcp@{VERSION} npm .tgz")
     try:
         count = compare(parser.parse_args().archive)
     except (ValueError, OSError, tarfile.TarError, subprocess.CalledProcessError) as exc:

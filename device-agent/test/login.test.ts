@@ -22,8 +22,8 @@ function fakeFetch(
 test("CLI: login/logout/--email, Hilfe nennt beide", () => {
   assert.equal(parseArgs(["login"]).command, "login");
   assert.equal(parseArgs(["logout"]).command, "logout");
-  assert.equal(parseArgs(["login", "--email", "a@b.ch"]).email, "a@b.ch");
-  assert.equal(parseArgs(["login", "--email=a@b.ch"]).email, "a@b.ch");
+  assert.equal(parseArgs(["login", "--email", "a@example.test"]).email, "a@example.test");
+  assert.equal(parseArgs(["login", "--email=a@example.test"]).email, "a@example.test");
   assert.match(helpText(), /0ps login/);
   assert.match(helpText(), /0ps logout/);
 });
@@ -32,27 +32,27 @@ test("OTP: start + verify liefert Session, Code nur im Verify-Body", async () =>
   const seen: { url: string; method: string; headers: Record<string, string>; body?: string }[] = [];
   const fetchFn = fakeFetch([
     { status: 200, body: { challengeId: "ch1", expiresInSec: 600 } },
-    { status: 200, body: { sessionToken: "sess", email: "a@b.ch", method: "otp", expiresAt: 123 } },
+    { status: 200, body: { sessionToken: "sess", email: "a@example.test", method: "otp", expiresAt: 123 } },
   ], seen);
-  const start = await startOtp(fetchFn, "https://gw", "a@b.ch");
+  const start = await startOtp(fetchFn, "https://gw", "a@example.test");
   assert.equal(start.challengeId, "ch1");
-  const session = await verifyOtp(fetchFn, "https://gw", "ch1", "a@b.ch", "424242");
-  assert.deepEqual(session, { token: "sess", email: "a@b.ch", method: "otp", expiresAt: 123 });
+  const session = await verifyOtp(fetchFn, "https://gw", "ch1", "a@example.test", "424242");
+  assert.deepEqual(session, { token: "sess", email: "a@example.test", method: "otp", expiresAt: 123 });
   assert.equal(seen[0].url, "https://gw/auth/otp/start");
   assert.equal(seen[1].url, "https://gw/auth/otp/verify");
-  assert.deepEqual(JSON.parse(seen[0].body!), { email: "a@b.ch" });
+  assert.deepEqual(JSON.parse(seen[0].body!), { email: "a@example.test" });
   assert.deepEqual(JSON.parse(seen[1].body!), {
-    challengeId: "ch1", email: "a@b.ch", code: "424242", terminalFactor: true,
+    challengeId: "ch1", email: "a@example.test", code: "424242", terminalFactor: true,
   });
   await assert.rejects(
     verifyOtp(fakeFetch([{ status: 401, body: { code: "OTP_INVALID" } }]),
-      "https://gw", "ch1", "a@b.ch", "000000"),
+      "https://gw", "ch1", "a@example.test", "000000"),
     (e: unknown) => e instanceof LoginError && e.code === "otp_invalid");
 });
 
 test("Flag aus (404): klare not_enabled-Meldung mit Browser-Fallback", async () => {
   const fetchFn = fakeFetch([{ status: 404, body: { code: "NOT_FOUND" } }]);
-  await assert.rejects(startOtp(fetchFn, "https://gw", "a@b.ch"),
+  await assert.rejects(startOtp(fetchFn, "https://gw", "a@example.test"),
     (e: unknown) => e instanceof LoginError && e.code === "not_enabled" &&
       /nicht aktiviert/.test(e.message) && /Browser-Kopplung/.test(e.message));
   await assert.rejects(startGoogleTerminal(fetchFn, "https://gw"),
@@ -65,7 +65,7 @@ test("Google-Terminal: start + pending/approved Polling", async () => {
   const fetchFn = fakeFetch([
     { status: 200, body: { flowToken: "ft", authUrl: "/auth/google?terminalFlow=abc", expiresInSec: 600, intervalSec: 1 } },
     { status: 200, body: { status: "pending", intervalSec: 1 } },
-    { status: 200, body: { status: "approved", sessionToken: "sess", email: "a@b.ch", method: "google", expiresAt: 99 } },
+    { status: 200, body: { status: "approved", sessionToken: "sess", email: "a@example.test", method: "google", expiresAt: 99 } },
   ]);
   const start = await startGoogleTerminal(fetchFn, "https://gw");
   assert.equal(start.authUrl, "https://gw/auth/google?terminalFlow=abc");
@@ -89,7 +89,7 @@ const secondFactor = {
   flowToken: "fixture-flow", intervalSec: 3, expiresInSec: 300,
 };
 const approvedOtp = {
-  status: "approved", method: "otp", email: "a@b.ch", sessionToken: "fixture-session", expiresAt: 123,
+  status: "approved", method: "otp", email: "a@example.test", sessionToken: "fixture-session", expiresAt: 123,
 };
 
 test("OTP 202: only the public link and comparison number reach the browser prompt", async () => {
@@ -100,7 +100,7 @@ test("OTP 202: only the public link and comparison number reach the browser prom
     { status: 200, body: approvedOtp },
   ], calls);
   const steps: string[] = [];
-  const session = await verifyOtp(fetchFn, "https://gw/mcp", "challenge", "A@b.ch", "456123", {
+  const session = await verifyOtp(fetchFn, "https://gw/mcp", "challenge", "A@example.test", "456123", {
     async confirm(...args) {
       assert.equal(calls.length, 1);
       assert.deepEqual(args, ["https://gw" + terminalPath, "007120"]);
@@ -109,9 +109,9 @@ test("OTP 202: only the public link and comparison number reach the browser prom
     async sleep(ms) { steps.push("sleep " + ms); },
   });
   assert.deepEqual(steps, ["confirm", "sleep 3000", "sleep 3000"]);
-  assert.deepEqual(session, { method: "otp", token: "fixture-session", email: "a@b.ch", expiresAt: 123 });
+  assert.deepEqual(session, { method: "otp", token: "fixture-session", email: "a@example.test", expiresAt: 123 });
   assert.deepEqual(JSON.parse(calls[0].body!), {
-    challengeId: "challenge", email: "A@b.ch", code: "456123", terminalFactor: true,
+    challengeId: "challenge", email: "A@example.test", code: "456123", terminalFactor: true,
   });
   for (const call of calls.slice(1)) {
     assert.equal(call.method, "POST");
@@ -132,7 +132,7 @@ test("OTP 202: invalid URLs, mixed sessions and malformed factors stop before th
       {comparisonCode:123456}, {comparisonCode:"0123a5"}, {status:"approved"},
       {flowToken:""}, {sessionToken:"hidden"}, {expiresInSec:0}, {intervalSec:0}]) {
     const fetchFn = fakeFetch([{status:202, body:{...secondFactor, ...patch}}]);
-    await assert.rejects(verifyOtp(fetchFn,"https://gw","c","a@b.ch","456123",
+    await assert.rejects(verifyOtp(fetchFn,"https://gw","c","a@example.test","456123",
       {async confirm(){prompts++;}}), {code:"bad_response"});
   }
   assert.equal(prompts, 0);
@@ -141,9 +141,9 @@ test("OTP 202: invalid URLs, mixed sessions and malformed factors stop before th
 test("OTP approval binds the method and account and never reflects provider tokens on errors", async () => {
   const run = (body: unknown, status = 200) => verifyOtp(fakeFetch([
     {status:202,body:secondFactor}, {status,body},
-  ]), "https://gw", "c", "a@b.ch", "456123", {async confirm(){}, async sleep(){}});
+  ]), "https://gw", "c", "a@example.test", "456123", {async confirm(){}, async sleep(){}});
   for (const patch of [{method:undefined},{method:"google"},{method:"unknown"},
-      {email:"other@b.ch"},{sessionToken:undefined}]) {
+      {email:"other@example.test"},{sessionToken:undefined}]) {
     await assert.rejects(run({...approvedOtp,...patch}), {code:"bad_response"});
   }
   await assert.rejects(run({status:"consumed"}), /abgebrochen/);
@@ -152,7 +152,7 @@ test("OTP approval binds the method and account and never reflects provider toke
     await assert.rejects(promise(), (e: unknown) => e instanceof LoginError && !/fixture-/.test(e.message));
   }
   let clock = 0;
-  await assert.rejects(verifyOtp(fakeFetch([{status:202,body:secondFactor}]), "https://gw", "c", "a@b.ch", "456123", {
+  await assert.rejects(verifyOtp(fakeFetch([{status:202,body:secondFactor}]), "https://gw", "c", "a@example.test", "456123", {
     async confirm(){}, now:()=>clock, async sleep(){clock=300000;},
   }), {code:"expired"});
 });
@@ -177,12 +177,12 @@ test("Google requests terminal factors and checks optional six-digit comparison 
 test("Session pruefen, Logout best effort, direkt koppeln mit Bearer", async () => {
   const seen: { url: string; method: string; headers: Record<string, string>; body?: string }[] = [];
   const fetchFn = fakeFetch([
-    { status: 200, body: { email: "a@b.ch", method: "otp", expiresAt: 5 } },
+    { status: 200, body: { email: "a@example.test", method: "otp", expiresAt: 5 } },
     { status: 401, body: { code: "UNAUTHORIZED" } },
     { status: 200, body: { ok: true, revoked: true } },
     { status: 200, body: { deviceToken: "dt", deviceId: "dev1", scopes: ["read"], allowedDirs: ["/docs"], permissionMode: "ask" } },
   ], seen);
-  assert.equal((await getSession(fetchFn, "https://gw", "sess"))?.email, "a@b.ch");
+  assert.equal((await getSession(fetchFn, "https://gw", "sess"))?.email, "a@example.test");
   assert.equal(await getSession(fetchFn, "https://gw", "alt"), null);
   assert.equal(await logoutSession(fetchFn, "https://gw", "sess"), true);
   const paired = await pairWithSession(fetchFn, "https://gw", "sess", {
@@ -294,7 +294,7 @@ test("Browser time counts towards the same OTP deadline, even after a retry", as
   await assert.rejects(verifyOtp(async () => {
     if (!polls++) return Response.json({...secondFactor,expiresInSec:9},{status:202});
     throw Error("private response");
-  },"https://gw","c","a@b.ch","456123",{
+  },"https://gw","c","a@example.test","456123",{
     now:()=>now, async sleep(ms){now+=ms;},
     async confirm(){now+=4000;},
     onProgress(state,end){states.push(state);assert.equal(end,9000);}
@@ -305,7 +305,7 @@ test("Browser time counts towards the same OTP deadline, even after a retry", as
 });
 
 test("A successful HTTP response without a usable session cannot verify a login", async () => {
-  for(const body of [{}, {email:""}, {email:"a@b.ch\n"}, {email:"\x1b[32ma@b.ch"}]){
+  for(const body of [{}, {email:""}, {email:"a@example.test\n"}, {email:"\x1b[32ma@example.test"}]){
     await assert.rejects(getSession(fakeFetch([{status:200,body}]),"https://gw","s"),{code:"bad_response"});
   }
 });

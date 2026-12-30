@@ -2,7 +2,7 @@
 
 [English](SECURITY.md) · **Deutsch**
 
-Diese Hinweise gelten für den Geräteagenten `@0ps/mcp@0.4.70`. Der [Paketvergleich](README.de.md) beantwortet die Frage, ob die veröffentlichten Dateien mit dem lokalen Build übereinstimmen. Für die Bewertung der Zugriffsrechte ist zusätzlich wichtig, wie du dein Gerät einrichtest.
+Diese Hinweise gelten für den Geräteagenten `@0ps/mcp@0.4.71`. Der [Paketvergleich](README.de.md) beantwortet die Frage, ob die veröffentlichten Dateien mit dem lokalen Build übereinstimmen. Für die Bewertung der Zugriffsrechte ist zusätzlich wichtig, wie du dein Gerät einrichtest.
 
 ## Vor der ersten Freigabe
 

@@ -44,7 +44,7 @@ import {
 } from "./login.js";
 import { desktopStartupConsent, startupHandler, startupQuestion } from "./startup-handler.js";
 import { failureText, runningAdvice } from "./guidance.js";
-import { runningSystemdUnit, installService, serviceStatus, uninstallService } from "./service.js";
+import { runningSystemdUnit, installService, serviceStatus, uninstallService, windowsInstallIssue, windowsInstallHint } from "./service.js";
 import { doctorReport, doctorExitCode, probeGateway, runDoctor, serviceHealth } from "./doctor.js";
 import {
   alreadyRunningText, compareVersions, connectionCheckLines, fetchLatestVersion, localStatus, updateAction, updateNotice,
@@ -2246,6 +2246,16 @@ async function main(argv: string[], menuLang?:CliLang): Promise<number> {
     const command = opts.command === "connect" ? "" : " " + opts.command;
     throw new CliError(terminalOnlyNotice(lang), "npx @0ps/mcp" + command + (opts.noBrowser ? " --no-browser" : ""));
   }
+  const installSpec = opts.command === "install" ? {
+    nodePath: process.execPath, agentPath: join(dirname(configPath), "app", basename(fileURLToPath(import.meta.url))),
+    gateway, configPath,
+  } : undefined;
+  if (installSpec && platform() === "win32") {
+    const issue = await windowsInstallIssue(installSpec);
+    if (issue) throw new CliError(tr("Could not confirm autostart.", "Autostart nicht bestätigt."),
+      windowsInstallHint(issue, lang) + "\nnpx @0ps/mcp status");
+  }
+
   const connection = choice ?? await chooseConnection(opts.command, setup, isInteractive(), lang, ask, false, offerProjects);
   if (connection === "projects") return startProjects(opts);
   const team = connection === "team";
@@ -2320,11 +2330,11 @@ async function main(argv: string[], menuLang?:CliLang): Promise<number> {
   await saveConfig(configPath, cfg);
   if (cfg.teamFolder && !team) console.error(kvLine(tr("Team folder", "Team-Ordner"), cfg.teamFolder));
 
-  if (opts.command === "install") {
+  if (installSpec) {
     // Agent in stabilen Ordner kopieren: bei npx liegt er sonst im
     // npm-Cache, der jederzeit geleert werden kann.
     const agentFile = fileURLToPath(import.meta.url);
-    const appDir = join(dirname(configPath), "app");
+    const appDir = dirname(installSpec.agentPath);
     if (resolve(dirname(agentFile)) !== resolve(appDir)) {
       const tmp = await mkdtemp(join(dirname(appDir), ".0ps-install-"));
       try {
@@ -2333,12 +2343,7 @@ async function main(argv: string[], menuLang?:CliLang): Promise<number> {
       } finally { await rm(tmp,{recursive:true,force:true}); }
       console.error(tr("Local copy", "Lokale Kopie") + "  " + appDir);
     }
-    const result = await installService(platform(), {
-      nodePath: process.execPath,
-      agentPath: join(appDir, basename(agentFile)),
-      gateway,
-      configPath,
-    });
+    const result = await installService(platform(), installSpec);
     if (result.ok) {
       console.error(okBlock(tr("Autostart configured.", "Autostart eingerichtet."),
         tr("Check the connection", "Verbindung prüfen") + "\nnpx @0ps/mcp check", lang));
@@ -2346,7 +2351,7 @@ async function main(argv: string[], menuLang?:CliLang): Promise<number> {
     } else {
       const hint = platform() === "linux" ? tr("Check your systemd user service.", "Prüfe deinen systemd-Benutzerdienst.") :
         platform() === "darwin" ? tr("Check your launchd job.", "Prüfe deinen launchd-Dienst.") :
-        platform() === "win32" ? tr("Check the 0ps task “LocalBridge” in Task Scheduler.", "Prüfe die 0ps-Aufgabe «LocalBridge» in der Aufgabenplanung.") :
+        platform() === "win32" ? windowsInstallHint(result.issue, lang) :
         tr("Autostart is not supported on this platform.", "Diese Plattform unterstützt keinen 0ps-Autostart.");
       console.error(errorBlock(tr("Could not confirm autostart.", "Autostart nicht bestätigt."),
         hint + "\nnpx @0ps/mcp status\n\n" + tr("To start in a terminal instead", "Bei Bedarf manuell starten") + "\nnpx @0ps/mcp", lang));

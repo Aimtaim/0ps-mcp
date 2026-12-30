@@ -18,10 +18,14 @@ jobs:
       - name: Install locked dependencies
         run: npm ci --ignore-scripts --no-audit --no-fund
         working-directory: device-agent
+      - name: Check release references and privacy rules
+        run: |
+          python3 -m unittest test_verify
+          python3 -m unittest discover -s release
       - name: Compare clean compilation with published contents
         run: |
-          npm pack --ignore-scripts --registry=https://registry.npmjs.org/ @0ps/mcp@0.4.70
-          python3 verify.py 0ps-mcp-0.4.70.tgz
+          npm pack --ignore-scripts --registry=https://registry.npmjs.org/ @0ps/mcp@0.4.71
+          python3 verify.py 0ps-mcp-0.4.71.tgz
       - name: Run agent tests
         working-directory: device-agent
         run: |

@@ -1,9 +1,10 @@
 import { test, type TestContext } from "node:test";
+import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { access, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { launchdPlist, serviceFilePath, systemdUnit, WINDOWS_TASK_SETTINGS } from "../src/service.js";
+import { installService, launchdPlist, serviceFilePath, systemdUnit, windowsInstallHint, windowsInstallIssue, windowsTaskScript, WINDOWS_TASK_MATCH, WINDOWS_TASK_SETTINGS } from "../src/service.js";
 import { startupPreference } from "../src/startup-preference.js";
 
 const yes = async () => true;
@@ -173,6 +174,7 @@ test("startup: Windows uses an interactive personal login trigger and no forced 
       return enabled ? "on" : "off";
     }
     enabled = script.includes("Enable-ScheduledTask");
+    assert.ok(script.includes("Test-PersonalTask $t " + (enabled ? "$true" : "$false")));
     if (enabled) {
       assert.match(script, /-AtLogOn -User \$me\.Name/);
       assert.match(script, /-LogonType Interactive -RunLevel Limited/);
@@ -185,10 +187,133 @@ test("startup: Windows uses an interactive personal login trigger and no forced 
   assert.deepEqual(actions, []);
   assert.deepEqual(await startupPreference("enable", windows, yes, opts), result(true));
   assert.deepEqual(await startupPreference("disable", windows, yes, opts), result(false));
-  assert.deepEqual(actions, ["enable", "disable"]);
+  assert.deepEqual(await startupPreference("enable", windows, yes, opts), result(true));
+  assert.deepEqual(actions, ["enable", "disable", "enable"]);
   assert.deepEqual(await startupPreference("enable", { ...windows, configPath: "C:\\Bad’path\\agent.json" }, yes, opts), failed("unsupported"));
   opts.run = async () => "conflict";
   assert.deepEqual(await startupPreference("disable", windows, noPrompt, opts), failed("conflict"));
+});
+
+test("Windows CLI only creates a new task and preserves existing, disabled or conflicting ones", async t => {
+  const { home, file, spec } = await fixture(t, "win32");
+  const windows = { ...spec, nodePath:"C:\\Program Files\\node.exe", agentPath:"C:\\Test's Büro\\agent.js", configPath:"C:\\app\\config.json" };
+  const ps = windowsTaskScript(windows);
+  assert.ok(ps.includes("Get-ScheduledTask -TaskName $name -TaskPath '\\'"));
+  assert.ok(ps.includes("if ($_.CategoryInfo.Category -ne 'ObjectNotFound') { throw }"));
+  assert.ok(ps.includes("Test''s Büro"));
+  assert.ok(ps.includes(WINDOWS_TASK_SETTINGS));
+  assert.ok(ps.includes(WINDOWS_TASK_MATCH.join("\r\n")));
+  assert.match(ps, /if \(\$null -ne \$t\)[^]*Test-PersonalTask \$t \$true[^]*'conflict'; return[^]*'existing'[^]*'disabled'[^]*return\r\n}\r\n\$action = New-ScheduledTaskAction/);
+  assert.throws(() => windowsTaskScript({...windows, nodePath:"C:\\Test’s\\node.exe"}));
+  for (const [stdout, issue] of [["existing",undefined],["disabled","task_disabled"],["conflict","task_conflict"]] as const) {
+    const calls: string[][] = [];
+    const result = await installService("win32", windows, home, {}, async (cmd, args) => {
+      calls.push([cmd, ...args]);
+      return {stdout:stdout+"\r\n"};
+    });
+    assert.deepEqual(calls, [["powershell.exe","-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-File",file]]);
+    assert.equal(await readFile(file,"utf8"),"\uFEFF"+ps);
+    assert.equal(result.ok, issue === undefined);
+    assert.equal(result.issue, issue);
+    assert.doesNotMatch(result.messages.join("\n"), /registriert und gestartet/);
+  }
+  for (const stdout of ["", "conflict\r\nexisting", 'Die Aufgabe "LocalBridge" startet 0ps bei der Anmeldung.']) {
+    const result = await installService("win32", windows, home, {}, async () => ({stdout}));
+    assert.equal(result.ok, stdout.startsWith("Die Aufgabe"));
+  }
+});
+
+test("Windows preflight checks the exact CLI task without changing it and rejects ambiguous replies", async t => {
+  const { spec, file } = await fixture(t, "win32");
+  const windows = { ...spec, nodePath: "C:\\node.exe", agentPath: "C:\\profile\\app\\agent.js", configPath: "C:\\profile\\config.json" };
+  const scripts: string[] = [];
+  for (const [stdout, issue] of [
+    ["missing", undefined], ["existing", undefined], ["disabled", "task_disabled"], ["conflict", "task_conflict"],
+    ["missing\r\nconflict", "task_unavailable"], ["", "task_unavailable"],
+  ] as const) {
+    const result = await windowsInstallIssue(windows, async (cmd, args) => {
+      assert.equal(cmd,"powershell.exe");
+      assert.deepEqual(args.slice(0,-1),["-NoProfile","-NonInteractive","-Command"]);
+      scripts.push(args.at(-1)!);
+      return {stdout};
+    });
+    assert.equal(result, issue);
+  }
+  assert.equal(scripts.length, 6);
+  for (const script of scripts) {
+    assert.ok(script.includes(windows.agentPath));
+    assert.match(script, /Get-ScheduledTask[^]*Test-PersonalTask \$t \$true[^]*'missing'$/);
+    assert.doesNotMatch(script, /(?:New|Set|Start|Stop|Register|Unregister|Disable|Enable)-ScheduledTask|-Force/i);
+    assert.ok(windowsTaskScript(windows).includes(script.slice(0,-"'missing'".length)));
+  }
+  assert.equal(await windowsInstallIssue(windows, async () => { throw Error("unavailable"); }), "task_unavailable");
+  await assert.rejects(access(file), { code:"ENOENT" });
+  for (const lang of ["de","en"] as const) {
+    const hint = windowsInstallHint("task_disabled", lang);
+    assert.match(hint, lang === "de" ? /Aufgabenplanung.*Aktivieren.*nächste Anmeldung/ : /Task Scheduler.*Enable.*next sign-in/);
+    assert.doesNotMatch(hint, /0ps account|0ps-Konto/);
+    for (const issue of ["task_conflict","task_unavailable"] as const) {
+      assert.doesNotMatch(windowsInstallHint(issue, lang), /Aktivieren|Enable/i);
+    }
+  }
+});
+
+test("Windows startup rechecks task ownership after approval before enabling", async t => {
+  const {opts, spec} = await fixture(t,"win32");
+  const windows = {...spec,nodePath:"C:\\node.exe",agentPath:"C:\\app\\agent.js",configPath:"C:\\app\\config.json"};
+  const scripts: string[] = [];
+  opts.run = async (_cmd,args) => {
+    scripts.push(args.at(-1)!);
+    return scripts.length === 1 ? "off" : "conflict";
+  };
+  assert.deepEqual(await startupPreference("enable",windows,yes,opts),failed("conflict"));
+  assert.equal(scripts.length,2);
+  assert.ok(scripts.every(script => script.includes(WINDOWS_TASK_MATCH.join("\r\n"))));
+  assert.match(scripts[1], /Get-ScheduledTask[^]*Test-PersonalTask \$t \$true[^]*'conflict'; exit[^]*Enable-ScheduledTask -InputObject \$t/);
+});
+
+// Only evaluate the pure match predicate against in-memory data. Never pass
+// the service script, a task cmdlet, or the system identity to PowerShell.
+test("Windows task ownership rejects a foreign account, ambiguous matches and unassigned triggers", {
+  skip: process.platform !== "win32",
+}, () => {
+  const match = WINDOWS_TASK_MATCH.join("\r\n");
+  assert.doesNotMatch(match, /ScheduledTask|WindowsIdentity|Invoke-|Start-|Stop-|Register-/i);
+  const program = [
+    "$ErrorActionPreference = 'Stop'",
+    "$PSModuleAutoLoadingPreference = 'None'",
+    "$name = 'LocalBridge'; $node = 'C:\\node.exe'; $arguments = '\"C:\\app\\agent.js\" \"run\" \"--config\" \"C:\\app\\config.json\"'",
+    "$me = @{Name='DEMO\\Primary'; User=@{Value='S-1-5-21-1001'}}",
+    match,
+    "function Sample { return @{",
+    "  TaskPath='\\'; TaskName=$name",
+    "  Principal=@{UserId=$me.Name; LogonType='Interactive'; RunLevel='Limited'}",
+    "  Actions=@(@{CimClass=@{CimClassName='MSFT_TaskExecAction'}; Execute=$node; Arguments=$arguments})",
+    "  Triggers=@(@{CimClass=@{CimClassName='MSFT_TaskLogonTrigger'}; Enabled=$true; UserId=$me.User.Value})",
+    "} }",
+    "$t = Sample; if (!(Test-PersonalTask $t $true)) { throw 'own principal and SID' }",
+    "$t = Sample; $t.Triggers[0].UserId = $null",
+    "if ((Test-PersonalTask $t $true) -or !(Test-PersonalTask $t $false)) { throw 'legacy trigger' }",
+    "$t = Sample; $t.Actions[0].Arguments = $arguments.Replace('C:\\app\\agent.js','C:\\startup-app\\agent.js')",
+    "if ((Test-PersonalTask $t $true) -or !(Test-PersonalTask $t $false)) { throw 'different startup entry' }",
+    "$t = Sample; $t.Actions[0].Execute = 'C:\\previous\\node.exe'",
+    "if ((Test-PersonalTask $t $true) -or !(Test-PersonalTask $t $false)) { throw 'legacy path' }",
+    "foreach ($change in @(",
+    "  { $t.Principal.UserId='DEMO\\Other' }, { $t.Triggers[0].UserId='DEMO\\Other' },",
+    "  { $t.Principal.RunLevel='Highest' }, { $t.Principal.LogonType='ServiceAccount' },",
+    "  { $t.Triggers += $t.Triggers }, { $t.Actions += $t.Actions },",
+    "  { $t.TaskPath='\\Other\\' }, { $t.Triggers[0].Enabled=$false },",
+    "  { $t.Actions[0].Arguments += ' --other' }, { $t = @($t,$t) }",
+    ")) {",
+    "  $t = Sample; . $change",
+    "  if ((Test-PersonalTask $t $true) -or (Test-PersonalTask $t $false)) { throw 'unexpected match' }",
+    "}",
+    "'ok'",
+  ].join("\r\n");
+  const shell = join(process.env.SystemRoot!, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+  assert.equal(execFileSync(shell,["-NoProfile","-NonInteractive","-Command",program], {
+    encoding:"utf8",timeout:10000,windowsHide:true,
+  }).trim(),"ok");
 });
 
 test("startup: reject unsupported paths and temporary installs, keep diagnostic output local", async t => {

@@ -8,8 +8,8 @@ import { dirname, isAbsolute, win32 } from "node:path";
 import { promisify } from "node:util";
 import { gatewayAddress } from "./cli.js";
 import {
-  LAUNCHD_LABEL, SYSTEMD_UNIT, SYSTEMD_UNIT_CANDIDATES, WINDOWS_TASK, WINDOWS_TASK_SETTINGS,
-  launchdPlist, psQuote, serviceFilePath, systemdUnit, windowsTaskArguments, type ServiceSpec,
+  LAUNCHD_LABEL, SYSTEMD_UNIT, SYSTEMD_UNIT_CANDIDATES, WINDOWS_TASK_LOGIN,
+  launchdPlist, serviceFilePath, systemdUnit, windowsTaskLookup, type ServiceSpec,
 } from "./service.js";
 
 type Action = "status" | "enable" | "disable";
@@ -120,34 +120,17 @@ async function unix(action: Action, spec: ServiceSpec, opts: Options): Promise<b
 async function windows(action: Action, spec: ServiceSpec, opts: Options): Promise<boolean> {
   const creating = action === "enable";
   const script = [
-    "$ErrorActionPreference = 'Stop'",
-    "$name = " + psQuote(WINDOWS_TASK),
-    "$me = [Security.Principal.WindowsIdentity]::GetCurrent()",
-    "$node = " + psQuote(spec.nodePath),
-    "$arguments = " + psQuote(windowsTaskArguments(spec)),
-    "function OwnAccount($user) { return ($user -eq $me.Name -or $user -eq $me.User.Value) }",
-    "try { $t = Get-ScheduledTask -TaskName $name -TaskPath '\\' }",
-    "catch { if ($_.CategoryInfo.Category -ne 'ObjectNotFound') { throw }; $t = $null }",
+    ...windowsTaskLookup(spec),
     "if ($null -eq $t) {",
     ...(creating ? [
       "  $a = New-ScheduledTaskAction -Execute $node -Argument $arguments",
-      "  $trigger = New-ScheduledTaskTrigger -AtLogOn -User $me.Name",
-      "  $principal = New-ScheduledTaskPrincipal -UserId $me.Name -LogonType Interactive -RunLevel Limited",
-      "  " + WINDOWS_TASK_SETTINGS,
+      ...WINDOWS_TASK_LOGIN.map(line => "  " + line),
       "  Register-ScheduledTask -TaskName $name -TaskPath '\\' -Action $a -Trigger $trigger -Settings $settings -Principal $principal | Out-Null",
     ] : ["  'off'; exit"]),
     "} else {",
-    "  $tr = $t.Triggers[0]; $a = $t.Actions[0]",
-    "  $current = $a.Execute -eq $node -and $a.Arguments -ceq $arguments",
-    "  $tail = $arguments.Substring($arguments.IndexOf('\" \"run\"'))",
-    "  $previous = $a.Execute -match '\\\\node\\.exe$' -and $a.Arguments -match '^\"[^\"]+\\\\agent\\.js\" \"run\"' -and $a.Arguments.EndsWith($tail, [StringComparison]::Ordinal)",
-    "  if (!(OwnAccount $t.Principal.UserId) -or $t.Principal.LogonType -ne 'Interactive' -or",
-    "      $t.Principal.RunLevel -ne 'Limited' -or $t.Actions.Count -ne 1 -or (!$current -and !$previous) -or",
-    "      $t.Triggers.Count -ne 1 -or $tr.CimClass.CimClassName -ne 'MSFT_TaskLogonTrigger' -or !$tr.Enabled -or",
-    "      ($tr.UserId -and !(OwnAccount $tr.UserId))) { 'conflict'; exit }",
+    "  if (!(Test-PersonalTask $t " + (creating ? "$true" : "$false") + ")) { 'conflict'; exit }",
     ...(action === "status" ? ["  if ($t.Settings.Enabled) { 'on' } else { 'off' }"] :
       creating ? [
-        "  if (!$current -or !$tr.UserId) { 'conflict'; exit }",
         "  Enable-ScheduledTask -InputObject $t | Out-Null",
       ] : ["  Disable-ScheduledTask -InputObject $t | Out-Null"]),
     "}",

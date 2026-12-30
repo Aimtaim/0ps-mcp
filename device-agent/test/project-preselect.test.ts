@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { checkProjectDevice, parseArgs } from "../src/cli.js";
-const team = "aac51b40-4334-4caa-8046-4bc53266e25b";
+const team = "aaaaaaaa-0000-4000-8000-aaaaaaaaaaaa";
 
 test("projects can preselect one team from the portal without altering permissions", () => {
   const plain = parseArgs(["projects"]);
@@ -24,7 +24,7 @@ test("team hints require a single canonical team ID and a real projects session"
 });
 
 test("a portal-selected host must match this paired profile before project sign-in",()=>{
-  const id="ffd6cd7d-bfdc-43b0-ab9c-9aa6dd8cf38c";
+  const id="bbbbbbbb-0000-4000-8000-bbbbbbbbbbbb";
   const picked=parseArgs(["projects","--team",team,"--device",id]);
   assert.equal(picked.projectDeviceId,id);
   assert.deepEqual(parseArgs(["projects","--device="+id,"--team="+team]),picked);

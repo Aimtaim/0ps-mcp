@@ -446,8 +446,13 @@ test("Autostart-Generatoren enthalten Pfade, kein Token", () => {
   assert.match(plist, /ch\.0ps\.localbridge/);
   assert.match(plist, /<string>\/opt\/lb\/dist\/agent\.js<\/string>/);
   const ps = windowsTaskScript({ ...spec, nodePath: "C:\\node.exe", agentPath: "C:\\lb\\agent.js", configPath: "C:\\cfg\\config.json" });
-  assert.match(ps, /Register-ScheduledTask -TaskName 'LocalBridge'/);
-  assert.match(ps, /-AtLogOn/);
+  assert.ok(ps.includes("$name = 'LocalBridge'"));
+  assert.ok(ps.includes("Register-ScheduledTask -TaskName $name -TaskPath '\\'"));
+  assert.match(ps, /-AtLogOn -User \$me\.Name/);
+  assert.match(ps, /-UserId \$me\.Name -LogonType Interactive -RunLevel Limited/);
+  assert.match(ps, /-Principal \$principal/);
+  assert.doesNotMatch(ps, /-Force|(?:Stop|Unregister|Disable|Enable|Set)-ScheduledTask/);
+  assert.match(ps, /Start-ScheduledTask -InputObject \$created/);
   assert.match(ps, /Write-Host .*"LocalBridge".*0ps/);
   for (const text of [unit, plist, ps]) assert.doesNotMatch(text, /deviceToken|token/i);
 });

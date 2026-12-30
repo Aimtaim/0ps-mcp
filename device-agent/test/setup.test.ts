@@ -296,7 +296,7 @@ test("Session pairing accepts older partial replies and narrower grants, never b
   assert.deepEqual(narrower.scopes,["read"]);
   assert.deepEqual((await pair({...reply,allowedDirs:[]})).allowedDirs,[]);
   for (const patch of [
-    {deviceToken:3},{deviceToken:{}},{deviceToken:"  "},{deviceToken:"a\r\nb"},{ownerId:["a@b.ch"]},
+    {deviceToken:3},{deviceToken:{}},{deviceToken:"  "},{deviceToken:"a\r\nb"},{ownerId:["a@example.test"]},
     {deviceId:"elsewhere"},{scopes:["shell"]},{scopes:["other"]},{scopes:[]},{scopes:"read"},
     {allowedDirs:[null]},{allowedDirs:["/new"]},{allowedDirs:"/Bilder"},{allowedDirs:["/Bilder\u202e"]},
     {permissionMode:{mode:"ask"}},{permissionMode:"other"},{permissionMode:"system-bypass"},
