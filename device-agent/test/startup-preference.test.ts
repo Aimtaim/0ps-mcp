@@ -74,6 +74,39 @@ test("startup: only change the personal systemd login setting after approval", a
   assert.equal(await readFile(file, "utf8"), systemdUnit(spec));
 });
 
+test("startup: Linux unit stays byte-compatible with the strict 0.4.68 profile check", async t => {
+  const { file, spec, opts, changes } = await fixture(t);
+  // Do not derive this fixture from the generator. Older agents compare every
+  // byte, including the description, quoting, blank lines and final newline.
+  const original = `[Unit]
+Description=LocalBridge Device Agent
+After=network-online.target
+
+[Service]
+ExecStart="/opt/node/bin/node" "/opt/0ps app/agent.js" "run" "--gateway" "https://gateway.0ps.ch" "--config" "/home/test/my config.json"
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
+`;
+  assert.equal(systemdUnit(spec), original);
+  assert.deepEqual(await startupPreference("enable", spec, yes, opts), result(true));
+  assert.equal(await readFile(file, "utf8"), original);
+  assert.deepEqual(await startupPreference("status", spec, noPrompt, opts), result(true));
+  assert.deepEqual(await startupPreference("disable", spec, yes, opts), result(false));
+  assert.deepEqual(await startupPreference("status", spec, noPrompt, opts), result(false));
+  assert.equal(await readFile(file, "utf8"), original);
+  for (const changed of [original.replace("LocalBridge", "0ps MCP"), original + "ExecStartPost=/bin/true\n",
+      original.replace(spec.configPath, "/tmp/other.json")]) {
+    await writeFile(file, changed);
+    assert.deepEqual(await startupPreference("status", spec, noPrompt, opts), failed("conflict"));
+    assert.deepEqual(await startupPreference("enable", spec, noPrompt, opts), failed("conflict"));
+    assert.equal(await readFile(file, "utf8"), changed);
+  }
+  assert.deepEqual(changes, ["enable", "disable"]);
+});
+
 test("startup: reject another profile, foreign units, overrides and symlinks", async t => {
   const { home, file, spec, opts, state, changes } = await fixture(t);
   state.alternate = "localbridge-agent.service enabled";

@@ -20,8 +20,8 @@ jobs:
         working-directory: device-agent
       - name: Compare clean compilation with published contents
         run: |
-          npm pack --ignore-scripts --registry=https://registry.npmjs.org/ @0ps/mcp@0.4.68
-          python3 verify.py 0ps-mcp-0.4.68.tgz
+          npm pack --ignore-scripts --registry=https://registry.npmjs.org/ @0ps/mcp@0.4.69
+          python3 verify.py 0ps-mcp-0.4.69.tgz
       - name: Run agent tests
         working-directory: device-agent
         run: |

@@ -129,11 +129,11 @@ export async function waitInTerminal(o: Pick<Options,"pid"|"lang"|"show"> & {
     o.show(o.lang === "de" ?
       "Paket geprüft. Warte, bis alle Aufgaben abgeschlossen sind.\n" +
       "Bisheriges Fenster (PID " + o.pid + ") · Beende den Agenten dort mit Strg+C.\n" +
-      (o.platform==="win32" ? "Bei Autostart beende stattdessen nur die Aufgabe «LocalBridge» in der Aufgabenplanung.\n" : "") +
+      (o.platform==="win32" ? "Bei Autostart beende stattdessen nur die 0ps-Aufgabe «LocalBridge» in der Aufgabenplanung.\n" : "") +
       "Lass dieses Fenster offen. Sobald der Agent stoppt, verbindet es sich automatisch.\nWartezeit bis zu 3 Minuten. Strg+C hier bricht ab." :
       "Package verified. Wait for all tasks to finish.\n" +
       "Original window (PID " + o.pid + ") · Stop the agent there with Ctrl+C.\n" +
-      (o.platform==="win32" ? "For autostart, stop only the LocalBridge task in Task Scheduler instead.\n" : "") +
+      (o.platform==="win32" ? "For autostart, stop only the 0ps task “LocalBridge” in Task Scheduler instead.\n" : "") +
       "Leave this window open. It connects automatically when the agent stops.\nWaiting up to 3 minutes. Ctrl+C here cancels.");
     return await waitForExit({...o, signal:interrupt.signal});
   } finally { clearTimeout(timeout); process.removeListener("SIGINT", cancel); }

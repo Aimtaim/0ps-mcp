@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // LocalBridge Device Agent: koppeln + verbinden in einem Befehl.
-//   localbridge            -> Browser-Kopplung (falls kein Token), dann verbinden
-//   localbridge install    -> koppeln + Autostart (systemd/launchd/Scheduled Task)
+// Keep the marker above for managed updates from earlier releases.
+//   npx @0ps/mcp           -> Browser-Kopplung (falls kein Token), dann verbinden
+//   npx @0ps/mcp install   -> koppeln + Autostart (systemd/launchd/Scheduled Task)
 // Beide Gerätearten verbinden sich ausgehend. Die Gastseite und die Projektverwaltung
 // nutzen kurzzeitig Loopback. Das Gerätetoken liegt nur in der
 // Config-Datei (600, wo die Plattform das hergibt), nie in Argumenten/Units.
@@ -2345,7 +2346,7 @@ async function main(argv: string[], menuLang?:CliLang): Promise<number> {
     } else {
       const hint = platform() === "linux" ? tr("Check your systemd user service.", "Prüfe deinen systemd-Benutzerdienst.") :
         platform() === "darwin" ? tr("Check your launchd job.", "Prüfe deinen launchd-Dienst.") :
-        platform() === "win32" ? tr("Check the LocalBridge task in Task Scheduler.", "Prüfe die Aufgabe «LocalBridge» in der Aufgabenplanung.") :
+        platform() === "win32" ? tr("Check the 0ps task “LocalBridge” in Task Scheduler.", "Prüfe die 0ps-Aufgabe «LocalBridge» in der Aufgabenplanung.") :
         tr("Autostart is not supported on this platform.", "Diese Plattform unterstützt keinen 0ps-Autostart.");
       console.error(errorBlock(tr("Could not confirm autostart.", "Autostart nicht bestätigt."),
         hint + "\nnpx @0ps/mcp status\n\n" + tr("To start in a terminal instead", "Bei Bedarf manuell starten") + "\nnpx @0ps/mcp", lang));

@@ -93,7 +93,7 @@ export const WINDOWS_TASK_SETTINGS = "$settings = New-ScheduledTaskSettingsSet -
 export function windowsTaskScript(spec: ServiceSpec): string {
   const argLine = windowsTaskArguments(spec);
   return [
-    "# LocalBridge Autostart: Scheduled Task registrieren.",
+    "# Geplante Aufgabe für den 0ps-Autostart registrieren.",
     "# Von Hand ausführen:  powershell -ExecutionPolicy Bypass -File install-task.ps1",
     "$ErrorActionPreference = 'Stop'",
     `$action = New-ScheduledTaskAction -Execute ${psQuote(spec.nodePath)} -Argument ${psQuote(argLine)}`,
@@ -102,7 +102,7 @@ export function windowsTaskScript(spec: ServiceSpec): string {
     `Register-ScheduledTask -TaskName ${psQuote(WINDOWS_TASK)} -Action $action -Trigger $trigger -Settings $settings -Force | Out-Null`,
     `Stop-ScheduledTask -TaskName ${psQuote(WINDOWS_TASK)} -ErrorAction SilentlyContinue`,
     `Start-ScheduledTask -TaskName ${psQuote(WINDOWS_TASK)}`,
-    `Write-Host 'LocalBridge läuft als Scheduled Task "${WINDOWS_TASK}" (Start bei Anmeldung).'`,
+    `Write-Host 'Die Aufgabe "${WINDOWS_TASK}" startet 0ps bei der Anmeldung.'`,
     "",
   ].join("\r\n");
 }
@@ -180,7 +180,7 @@ export async function installService(
       const { stdout } = await runner("powershell.exe",
         ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", file]);
       if (stdout.trim()) messages.push(stdout.trim());
-      messages.push(`Scheduled Task "${WINDOWS_TASK}" registriert und gestartet.`);
+      messages.push(`0ps-Aufgabe "${WINDOWS_TASK}" registriert und gestartet.`);
       return { ok: true, messages };
     } catch {
       messages.push(
@@ -223,7 +223,7 @@ export async function uninstallService(
     try {
       await runner("powershell.exe", ["-NoProfile", "-Command",
         `Unregister-ScheduledTask -TaskName '${WINDOWS_TASK}' -Confirm:$false`]);
-      messages.push(`Scheduled Task "${WINDOWS_TASK}" entfernt.`);
+      messages.push(`0ps-Aufgabe "${WINDOWS_TASK}" entfernt.`);
     } catch {
       ok = false;
       messages.push(

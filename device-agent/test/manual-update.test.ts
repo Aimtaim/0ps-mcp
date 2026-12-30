@@ -214,7 +214,7 @@ test("Windows handover tells the user which window to stop and which to keep ope
     const text=shown.join("\n");
     assert.match(text,lang==="de"?/Bisheriges Fenster \(PID 4812\).*Strg\+C/:/Original window \(PID 4812\).*Ctrl\+C/);
     assert.match(text,lang==="de"?/Lass dieses Fenster offen.*automatisch/:/Leave this window open.*automatically/);
-    assert.match(text,/LocalBridge/);
+    assert.match(text,lang==="de"?/0ps-Aufgabe «LocalBridge»/:/0ps task “LocalBridge”/);
     assert.match(text,lang==="de"?/3 Minuten.*hier bricht ab/:/3 minutes.*here cancels/);
   }
 });

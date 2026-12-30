@@ -47,8 +47,8 @@ export function runningAdvice(
   } else {
     steps.push(de ? "Nach Abschluss der Aufgaben im ursprünglichen Terminal Strg+C drücken." :
       "When tasks finish, press Ctrl+C in the terminal that started the agent.");
-    steps.push(os === "win32" ? (de ? "Bei Autostart die Aufgabe «LocalBridge» in der Aufgabenplanung prüfen und beenden."
-      : "For autostart, check and end the LocalBridge task in Task Scheduler.") :
+    steps.push(os === "win32" ? (de ? "Bei Autostart die 0ps-Aufgabe «LocalBridge» in der Aufgabenplanung prüfen und beenden."
+      : "For autostart, check and end the 0ps task “LocalBridge” in Task Scheduler.") :
       os === "darwin" ? (de ? "Bei Autostart den 0ps-Dienst in launchd prüfen und anhalten." :
         "For autostart, check and stop the 0ps launchd job.") :
       (de ? "Bei einem Hintergrunddienst zuerst den Dienstnamen prüfen." : "For a background service, first check the service name."),

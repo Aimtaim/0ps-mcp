@@ -1,8 +1,8 @@
 # 0ps CLI guide
 
-[Project overview and npm verification](../README.md) · [Permissions and data flow](../SECURITY.md) · [Original npm README in German](../device-agent/README.md)
+[Project overview and npm verification](../README.md) · [Permissions and data flow](../SECURITY.md) · [Original bilingual npm README](../device-agent/README.md) · [Deutsch](../device-agent/README.md#deutsch)
 
-This guide covers `@0ps/mcp` 0.4.68. You need Node.js 20 or later with npm. Use your own 0ps account for personal devices and team projects. Guests can receive support without an account.
+This guide covers `@0ps/mcp` 0.4.69. You need Node.js 20 or later with npm. Use your own 0ps account for personal devices and team projects. Guests can receive support without an account.
 
 [Connect a device](#connect-a-device) · [Manage access](#manage-access) · [Projects and teams](#projects-and-teams) · [Get support](#get-support) · [Watch activity](#watch-activity) · [Stop a command](#stop-a-command) · [Recover files](#recover-files) · [Update the agent](#update-the-agent) · [Terminal display](#terminal-display) · [Search source files](#search-source-files)
 
@@ -14,7 +14,7 @@ Open a terminal on the computer you want to connect. For a first test, choose a 
 npx @0ps/mcp
 ```
 
-In Windows Command Prompt and PowerShell, use `npx.cmd @0ps/mcp`. This also works if PowerShell blocks `npx.ps1`. You can keep your execution policy as it is. To run the exact version covered here, use `npx @0ps/mcp@0.4.68`.
+In Windows Command Prompt and PowerShell, use `npx.cmd @0ps/mcp`. This also works if PowerShell blocks `npx.ps1`. You can keep your execution policy as it is. To run the exact version covered here, use `npx @0ps/mcp@0.4.69`.
 
 1. Press **Enter** for **My devices**. For one folder, choose [Projects](#connect-one-folder-in-the-browser). The other choices are **Team devices** and **Support**.
 2. Check the suggested folder before pressing **Enter**, or enter the path to an existing folder.
@@ -189,7 +189,7 @@ Ping uses the last unambiguous gateway response. Retries leave the previous valu
 npx @0ps/mcp watch --live details
 ```
 
-Use the same computer, operating system account and profile as the running agent. The viewer can follow a startup service or an agent with its main display hidden. Both ends need support for `watch` in 0.4.68. Finish active tasks before upgrading older agents. An ordinary second launch can offer this view too. Press **Enter** to skip it.
+Use the same computer, operating system account and profile as the running agent. The viewer can follow a startup service or an agent with its main display hidden. For `watch`, use version 0.4.68 or later for both the viewer and the agent. Finish active tasks before upgrading older agents. An ordinary second launch can offer this view too. Press **Enter** to skip it.
 
 The viewer receives events through a local socket or Windows pipe. It opens no extra gateway connection and cannot approve requests. The agent keeps up to 100 entries in memory, groups nearby equivalent status checks and retains recent events across reconnects. Reopen the viewer after replacing or restarting the agent.
 
@@ -370,11 +370,11 @@ On Linux, focused content searches can retain checksums for up to 4,096 misses i
 
 ### Test search locally
 
-From `device-agent`, after [installing the locked dependencies](../README.md), run the tests included in this repository with Node.js 22.
+From `device-agent`, after [installing the locked dependencies](../README.md#verify-the-npm-package), run the tests included in this repository with Node.js 22.
 
 ```sh
 npm run build
 npm test
 ```
 
-See the [source search tests](../device-agent/test/source-search.test.ts), [code scope tests](../device-agent/test/code-scope.test.ts) and [Markdown scope tests](../device-agent/test/markdown-scope.test.ts). The original npm README also describes two internal benchmarks. This public snapshot excludes those scripts and the gateway integration harness.
+See the [source search tests](../device-agent/test/source-search.test.ts), [code scope tests](../device-agent/test/code-scope.test.ts) and [Markdown scope tests](../device-agent/test/markdown-scope.test.ts). The public tests run without the private gateway. The separate `test:gateway` command requires the internal server environment.

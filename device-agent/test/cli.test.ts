@@ -439,6 +439,7 @@ test("Device-Flow: denied/expired/revoked sind klare Fehler", async () => {
 test("Autostart-Generatoren enthalten Pfade, kein Token", () => {
   const spec = { nodePath: "/usr/bin/node", agentPath: "/opt/lb/dist/agent.js", gateway: "https://gateway.0ps.ch", configPath: "/home/b/.config/localbridge/config.json" };
   const unit = systemdUnit(spec);
+  assert.match(unit, /^Description=LocalBridge Device Agent$/m);
   assert.match(unit, /ExecStart="\/usr\/bin\/node" "\/opt\/lb\/dist\/agent\.js" "run"/);
   assert.match(unit, /WantedBy=default\.target/);
   const plist = launchdPlist(spec);
@@ -447,6 +448,7 @@ test("Autostart-Generatoren enthalten Pfade, kein Token", () => {
   const ps = windowsTaskScript({ ...spec, nodePath: "C:\\node.exe", agentPath: "C:\\lb\\agent.js", configPath: "C:\\cfg\\config.json" });
   assert.match(ps, /Register-ScheduledTask -TaskName 'LocalBridge'/);
   assert.match(ps, /-AtLogOn/);
+  assert.match(ps, /Write-Host .*"LocalBridge".*0ps/);
   for (const text of [unit, plist, ps]) assert.doesNotMatch(text, /deviceToken|token/i);
 });
 
