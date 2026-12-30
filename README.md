@@ -1,8 +1,21 @@
 # 0ps · Lokaler MCP-Agent
 
-[**@0ps/mcp 0.4.68 auf npm**](https://www.npmjs.com/package/@0ps/mcp/v/0.4.68) · [Quellcode](device-agent/src/) · [Berechtigungen und Datenfluss](SECURITY.md) · [Bedienung](device-agent/README.md) · [Apache-2.0](LICENSE)
+Mit 0ps gibst du einem KI-Chat Zugriff auf ausgewählte Ordner deines Rechners. Hier kannst du den lokalen Agenten prüfen und mit dem veröffentlichten npm-Paket vergleichen, bevor du ein Gerät verbindest.
 
-Mit 0ps kannst du einem KI-Chat Zugriff auf ausgewählte Ordner deines Rechners geben. Dieses Repository enthält den TypeScript-Quellcode des lokalen Agenten, seine Tests und einen Vergleich mit der veröffentlichten npm-Version. Du kannst den Code prüfen, bevor du ein Gerät verbindest.
+[Quellcode](device-agent/src/) · [Berechtigungen und Datenfluss](SECURITY.md) · [Bedienung](device-agent/README.md) · [@0ps/mcp 0.4.68 auf npm](https://www.npmjs.com/package/@0ps/mcp/v/0.4.68) · [Apache-2.0](LICENSE)
+
+## 0ps im Terminal
+
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/0ps-terminal.png">
+  <img src="docs/media/0ps-terminal.gif" width="100%" alt="Im Beispielprofil Studio sind Film und Intern freigegeben. Nach der Vorschau wird nur noch Film in der lokalen Freigabeliste gespeichert.">
+</picture>
+
+[**Erste Schritte** · MP4 · 25 s](docs/media/0ps-einstieg.mp4?raw=true) · [**Eine Freigabe entfernen** · MP4 · 41 s](docs/media/0ps-ordner.mp4?raw=true)
+
+Im zweiten Video entfernst du `Intern` aus der lokalen Freigabeliste. Mit `5` öffnest du die Vorschau und mit `j` speicherst du die Änderung. Sie gilt ab dem nächsten Start des Agenten. Beide Ordner und ihre Dateien bleiben auf dem Rechner.
+
+Die Aufnahmen zeigen Version `0.4.68` mit fiktiven Daten. `npx @0ps/mcp folders list` zeigt die lokal gespeicherten Ordner. Die aktiven Rechte prüfst du bei bestehender Anmeldung mit `npx @0ps/mcp folders check`.
 
 ## Was läuft auf meinem Rechner?
 
