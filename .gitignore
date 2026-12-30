@@ -1,0 +1,10 @@
+node_modules/
+dist/
+dist-test/
+*.tgz
+*.log
+.env*
+.dev.vars*
+.npmrc
+.DS_Store
+__pycache__/
