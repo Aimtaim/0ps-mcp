@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createDecipheriv, pbkdf2Sync } from "node:crypto";
 import {
-  encryptRawPayload, encryptVerlaufEntry, redactedDetail, redactedTarget,
+  commandDetail, encryptRawPayload, encryptVerlaufEntry, redactedDetail, redactedTarget,
 } from "../src/verlauf-crypto.js";
 
 function decrypt(password: string, blob: string): Record<string, unknown> {
@@ -21,6 +21,11 @@ function decrypt(password: string, blob: string): Record<string, unknown> {
   ]);
   return JSON.parse(plain.toString("utf8")) as Record<string, unknown>;
 }
+
+test("internal poll sampling flags are excluded from encrypted history details", () => {
+  assert.equal(commandDetail({taskId:"test",_statusSample:true}),commandDetail({taskId:"test"}));
+  assert.equal(redactedDetail({status:"running",__statusSample:"first"}),redactedDetail({status:"running"}));
+});
 
 test("verlauf-raw: Blob ohne Klartext, falsches Passwort scheitert", async () => {
   const dir = await mkdtemp(join(tmpdir(), "lb-verlauf-"));

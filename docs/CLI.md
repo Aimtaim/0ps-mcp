@@ -347,6 +347,12 @@ The small logo needs 56 × 24 and the large one 80 × 25. The sign-in number nee
 
 In Bash or Zsh, try `OPS_LOGO=compact npx @0ps/mcp --logo`. Other choices include `auto`, `blocks`, `text` and `mosaic`. Use `sixel`, `kitty` or `iterm` only with compatible terminals. xterm's identifier alone cannot confirm SIXEL support. An explicit `OPS_LOGO` takes priority even when set to `auto`. Choose `OPS_THEME=light` or `OPS_THEME=dark` for contrast. Use `NO_COLOR=1` to disable colors and images or `OPS_PLAIN=1` for a plain wordmark.
 
+## Check a running command from an MCP client
+
+If the gateway lists `statusOnly`, use `get_task_status` with the original `deviceId` and `taskId`, `statusOnly: true` and `waitMs: 5000`. The agent can reply as soon as the command finishes. Older agents may reply immediately. While the status is `running`, wait at least `retryAfterMs` before the next check. After the task ends, fetch the output once if needed by omitting `statusOnly`. Never start the command again just to get its output.
+
+For a folder preview, `list_directory` accepts `namesOnly: true` on personal devices and team projects. Omit it to include sizes and modification times. A shorter page only compares names and types when using `reuse`.
+
 ## Search source files
 
 Check `get_capabilities` for `features.sourceSearch` and `features.scopedFocus`. Older agents may ignore `focus`. Content search defaults to documents. For source files, specify `extensions` explicitly. Supported extensions are `ts`, `tsx`, `js`, `jsx`, `mjs`, `cjs`, `mts`, `cts`, `py`, `go`, `rs` and `css`. Source files must be valid UTF-8 without null bytes and at most 20,000,000 bytes. Check `scanned`, `errors`, `total` and pagination.

@@ -73,3 +73,48 @@ test("a folder grant cannot follow links outside local roots or redirect a pendi
   await symlink(other, child, "junction");
   await assert.rejects(guardPath(pinned, child), { code: "FORBIDDEN" });
 });
+
+test("names-only listings keep pagination, grant boundaries and hidden counts", async t => {
+  const { root, project, child, other } = await folderFixture(t);
+  const stage = ".0ps-stage-00000000-0000-0000-0000-000000000000";
+  for (const name of [stage, ".env", ".env.example", "ä.txt", "B.txt", "a.txt"])
+    await writeFile(join(project, name), "fixture");
+  await mkdir(join(project, ".ssh"));
+  const list = (args: Record<string, unknown> = {}) => runTool("list_directory",
+    { path: project, allowedDirs: [project], ...args }, [root]) as Promise<{
+      entries: { name: string; type: string; size?: number; mtime?: string }[];
+    }>;
+  const full = await list();
+  assert.ok(full.entries.every(e => typeof e.size === "number" && typeof e.mtime === "string"));
+  for (const namesOnly of [false, "true", 1]) assert.deepStrictEqual(await list({ namesOnly }), full);
+  for (const offset of [0, 2, 4, 9]) {
+    const page = await list({ offset, limit: 2, namesOnly: true });
+    assert.deepStrictEqual(page, {
+      path: project, total: 5, totalIncludingHidden: 8, hiddenSecrets: 3, offset: Math.min(offset, 5),
+      entries: full.entries.slice(offset, offset + 2).map(({ name, type }) => ({ name, type })),
+    });
+  }
+  for (const path of [other, join(project, ".ssh")])
+    await assert.rejects(list({ namesOnly: true, path }), { code: "FORBIDDEN" });
+  await assert.rejects(list({ namesOnly: true, allowedDirs: [child] }), { code: "FORBIDDEN" });
+  const elevated = await runTool("list_directory", { path: project, namesOnly: true }, [project],
+    { permissionMode: "system-bypass", scopes: ["system-secrets"] }) as typeof full;
+  assert.deepStrictEqual(elevated.entries.map(e => e.name),
+    [".env", ".env.example", ".ssh", "B.txt", "Docs", "a.txt", "ä.txt"]);
+});
+
+test("names-only listings preserve link types without allowing traversal", async t => {
+  const { project, child, other } = await folderFixture(t);
+  await symlink(child, join(project, "folder"), "junction");
+  await symlink(other, join(project, "outside"), "junction");
+  await symlink(join(project, "missing"), join(project, "dangling"), "junction");
+  const list = (namesOnly: boolean, path = project) =>
+    runTool("list_directory", { path, namesOnly }, [project]) as Promise<{
+      entries: { name: string; type: string }[];
+    }>;
+  const full = await list(false);
+  const short = await list(true);
+  assert.deepStrictEqual(short, { ...full, entries: full.entries.map(({ name, type }) => ({ name, type })) });
+  assert.deepStrictEqual(short.entries.map(e => e.type), ["dir", "file", "dir", "dir"]);
+  await assert.rejects(list(true, join(project, "outside")), { code: "FORBIDDEN" });
+});

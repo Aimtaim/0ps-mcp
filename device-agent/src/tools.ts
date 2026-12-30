@@ -193,15 +193,28 @@ async function runToolInner(tool: string, args: Record<string, unknown>, allowed
     });
   }
   if (tool === "list_directory") {
-    const dir = await gp( String(args.path));
-    const allNames = (await readdir(dir)).sort();
+    const dir = await gp(String(args.path));
+    // Match the default string sort exactly, including case and non-ASCII names.
+    const allNames = args.namesOnly === true
+      ? (await readdir(dir, { withFileTypes: true })).sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)
+      : (await readdir(dir)).sort();
     // Sensible Dateinamen ohne Secret-Scope ausblenden, Anzahl vermerken.
-    const names = allNames.filter(n => !isPrivateStorage(join(dir, n)) && (guardOpts.secrets || !isSecretPath(join(dir, n))));
+    const names = allNames.filter(entry => {
+      const path = join(dir, typeof entry === "string" ? entry : entry.name);
+      return !isPrivateStorage(path) && (guardOpts.secrets || !isSecretPath(path));
+    });
     const hiddenSecrets = allNames.length - names.length;
     const offset = clamp(args.offset, 0, names.length), limit = clamp(args.limit, 100, 500);
-    const entries = await Promise.all(names.slice(offset, offset + limit).map(async (name) => {
+    const entries = await Promise.all(names.slice(offset, offset + limit).map(async entry => {
+      // Only links need their target type resolved for the names-only view.
+      if (typeof entry !== "string" && !entry.isSymbolicLink())
+        return { name: entry.name, type: entry.isDirectory() ? "dir" : "file" };
+      const name = typeof entry === "string" ? entry : entry.name;
       const s = await stat(join(dir, name)).catch(() => null);
-      return { name, type: s?.isDirectory() ? "dir" : "file", size: s?.size ?? null, mtime: s?.mtime.toISOString() ?? null };
+      const type = s?.isDirectory() ? "dir" : "file";
+      return typeof entry === "string"
+        ? { name, type, size: s?.size ?? null, mtime: s?.mtime.toISOString() ?? null }
+        : { name, type };
     }));
     return { path: dir, total: names.length, totalIncludingHidden: allNames.length, hiddenSecrets, offset, entries };
   }
@@ -520,6 +533,8 @@ interface Task {
   stop?: () => void;
   uncertain?: boolean;
   observer?: CommandObserver;
+  lastRunningSample?: { stdoutChars: number; stderrChars: number; truncated: boolean };
+  statusWaiters?: Set<() => void>;
   done: Promise<void>; resolveDone: () => void;
 }
 const tasks = new Map<string, Task>();
@@ -560,7 +575,7 @@ function assertCommandActive(ctx: ToolContext, generation: number) {
   }
 }
 
-async function waitForClose(pending: Task[], ms: number) {
+async function waitForClose(pending: Pick<Task,"done">[], ms: number) {
   if (!pending.length) return;
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
@@ -569,6 +584,25 @@ async function waitForClose(pending: Task[], ms: number) {
       new Promise<void>(resolve => { timer = setTimeout(resolve, ms); }),
     ]);
   } finally { clearTimeout(timer); }
+}
+
+// A timed-out Promise.race cannot detach its handlers from task.done.
+// Share one completion handler and detach each waiter when its own wait ends.
+async function waitForStatus(task: Task, ms: number) {
+  if (!task.statusWaiters) {
+    const waiters = task.statusWaiters = new Set<() => void>();
+    void task.done.then(() => {
+      for (const notify of waiters) notify();
+      task.statusWaiters = undefined;
+    });
+  }
+  const waiters = task.statusWaiters;
+  if (waiters.size >= 16) return; // Excess polls still get an immediate snapshot.
+  let notify!: () => void;
+  const done = new Promise<void>(resolve => { notify = resolve; });
+  waiters.add(notify);
+  try { await waitForClose([{done}], ms); }
+  finally { waiters.delete(notify); }
 }
 
 const commandPrograms = new Set([
@@ -643,6 +677,7 @@ function finishCommand(task:Task,code:number|null,confirmed:boolean) {
   if (!activeChildren.delete(task)) return;
   clearTimeout(task.timer);
   task.stop=undefined;
+  task.lastRunningSample=undefined;
   task.uncertain=!confirmed;
   task.exitCode=confirmed ? code : null;
   if (confirmed) task.endedAt=Date.now();
@@ -723,6 +758,33 @@ function superviseCommand(task:Task,marker:CommandMarker,command:string,cwd:stri
   });
   send({type:"prepare",deadline,ticket:marker.ticket});
   return watcher;
+}
+
+// Only running polls opt in. Compare the retained buffers across clients,
+// independently of pagination, and keep no output or timing history.
+function sampleRunningTask(task: Task) {
+  const previous = task.lastRunningSample;
+  const stdoutChars = task.stdout.length, stderrChars = task.stderr.length;
+  if (previous && previous.stdoutChars === stdoutChars && previous.stderrChars === stderrChars &&
+      previous.truncated === task.truncated) return "unchanged";
+  task.lastRunningSample = { stdoutChars, stderrChars, truncated: task.truncated };
+  return previous ? "changed" : "first";
+}
+
+// Count the stored, redacted strings without joining or slicing either stream.
+// These are snapshot lengths, not output cursors or progress percentages.
+function taskStatus(task: Task) {
+  const durationMs = Math.max(0, (task.endedAt ?? Date.now()) - task.startedAt);
+  return {
+    taskId: task.id, status: task.status, exitCode: task.exitCode,
+    startedAt: new Date(task.startedAt).toISOString(),
+    endedAt: task.endedAt ? new Date(task.endedAt).toISOString() : null,
+    durationMs, stdoutChars: task.stdout.length, stderrChars: task.stderr.length,
+    truncated: task.truncated,
+    ...(task.status === "running"
+      ? { retryAfterMs: durationMs < 5_000 ? 1_000 : durationMs < 20_000 ? 2_000 : 5_000 }
+      : {}),
+  };
 }
 
 function taskView(task: Task, offset = 0, limit = 20_000, compact = false) {
@@ -1005,7 +1067,17 @@ async function phase3Tool(tool: string, args: Record<string, unknown>, dirs: str
   if (tool === "get_task_status") {
     const task = tasks.get(String(args.taskId ?? ""));
     if (!task) throw err("NOT_FOUND", "task not found (agent restarted?)");
-    return taskView(task, clamp(args.offset, 0, 100_000), clamp(args.limit, 20_000, 100_000), args.compact === true);
+    const waitMs = clamp(args.waitMs, 0, 5_000);
+    if (task.status === "running" && waitMs > 0) {
+      await waitForStatus(task, waitMs);
+      if (ctx.changeActive && !ctx.changeActive())
+        throw err("PERMISSION_DENIED", "Task status request interrupted");
+    }
+    const view = args.statusOnly === true ? taskStatus(task)
+      : taskView(task, clamp(args.offset, 0, 100_000), clamp(args.limit, 20_000, 100_000), args.compact === true);
+    if (args._statusSample === true && task.status === "running")
+      return Object.assign(view, { __statusSample: sampleRunningTask(task) });
+    return view;
   }
   if (tool === "cancel_task") {
     const task = tasks.get(String(args.taskId ?? ""));

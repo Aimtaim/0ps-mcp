@@ -517,6 +517,12 @@ OPS_LOGO=sixel OPS_THEME=dark npx @0ps/mcp --logo
 Befehle brauchen eine gesonderte Freigabe. Kontrolliere die wirksamen Rechte auf der Geräteseite.
 Wenn ein Code abläuft, starte den Agenten erneut. Bei abgelehntem Gerätezugriff prüfe zuerst die Kopplung unter [Geräte](https://gateway.0ps.ch/geraete).
 
+## Laufende Befehle über MCP prüfen
+
+Wenn das Gateway `statusOnly` anbietet, rufe `get_task_status` mit der ursprünglichen `deviceId` und `taskId`, `statusOnly: true` und `waitMs: 5000` auf. Der Agent antwortet, sobald der Befehl endet oder die Wartezeit abläuft. Ältere Agenten können sofort antworten. Warte bei `running` mindestens `retryAfterMs` Millisekunden bis zur nächsten Abfrage. Nach dem Ende kannst du die Ausgabe bei Bedarf einmal ohne `statusOnly` abrufen. Starte den Befehl dafür nicht erneut.
+
+Für die Ordnerübersicht auf eigenen Geräten und in Teamprojekten liefert `list_directory` mit `namesOnly: true` pro Eintrag nur Namen und Typ. Lasse die Option weg, wenn du Grösse und Änderungsdatum brauchst. Bei `reuse` erkennt die Kurzansicht keine reinen Inhaltsänderungen.
+
 ## Quelltextsuche und gezielte Ausschnitte mit `focus`
 
 Die erweiterten Funktionen werden in `get_capabilities` als `features.sourceSearch` und

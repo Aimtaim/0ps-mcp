@@ -228,6 +228,7 @@ export function redactedDetail(value: unknown, max = 2000): string | undefined {
   else {
     try {
       text = JSON.stringify(value, (key, v) => {
+        if (key === "__statusSample" || key === "_statusSample") return undefined;
         if (SECRET_KEY_RE.test(key)) return "[redigiert]";
         if (CONTENT_KEY_RE.test(key) && typeof v === "string") {
           return `[Inhalt ausgelassen, ${v.length} Zeichen]`;

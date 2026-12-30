@@ -9,7 +9,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { listRunningCommands, runTool, stopRunningCommand, stopRunningCommands } from "../src/tools.js";
 import { withUnconfirmedStop } from "./unconfirmed-stop.js";
 
-type TaskView = { taskId:string; status:string; endedAt:string|null };
+type TaskView = { taskId:string; status:string; startedAt:string; endedAt:string|null; durationMs:number };
 async function fixture(t: TestContext) {
   const root = await mkdtemp(join(tmpdir(), "0ps-commands-"));
   t.after(async () => {
@@ -22,6 +22,127 @@ async function fixture(t: TestContext) {
   const status = (taskId:string) => runTool("get_task_status", {taskId}, [root]) as Promise<TaskView>;
   return {root, run, status};
 }
+
+test("statusOnly reports retained stream lengths without commands, paths or output", async t => {
+  const {run, root, status} = await fixture(t);
+  await writeFile(join(root,"output.cjs"),
+    "const {writeSync}=require('node:fs'); writeSync(1,'test'); writeSync(2,'problem'); process.exitCode = 7;");
+  const initial = await run("node output.cjs",10_000);
+  const {taskId} = initial;
+  const poll = (args:Record<string,unknown>) => runTool("get_task_status", {taskId,...args}, [root]);
+  assert.deepEqual(await poll({statusOnly:false}), initial);
+  const {startedAt, endedAt, durationMs} = initial;
+  assert.deepEqual(await poll({statusOnly:true,offset:1,limit:1,compact:true}), {
+    taskId,status:"failed",exitCode:7,startedAt,endedAt,durationMs,
+    stdoutChars:4,stderrChars:7,truncated:false,
+  });
+  assert.deepEqual(await status(taskId),initial);
+  assert.deepEqual(await poll({statusOnly:"true"}),initial);
+  await assert.rejects(poll({taskId:randomUUID(),statusOnly:true}),{code:"NOT_FOUND"});
+
+  const capped = await runTool("execute_command", {
+    command:'node -e "require(\'node:fs\').writeSync(1,\'x\'.repeat(1100))"',cwd:root,waitMs:10_000,outputLimit:1000,
+  }, [root]) as TaskView;
+  const result = await poll({taskId:capped.taskId,statusOnly:true}) as Record<string,unknown>;
+  assert.equal(result.status,"done");
+  assert.equal(result.stdoutChars,1000);
+  assert.equal(result.truncated,true);
+  assert.ok(!("retryAfterMs" in result));
+});
+
+test("statusOnly suggests a bounded polling delay only while the task runs", async t => {
+  const {run, status, root} = await fixture(t);
+  const task = await run();
+  const {taskId} = task;
+  const poll = () => runTool("get_task_status",{taskId,statusOnly:true},[root]) as Promise<Record<string,unknown>>;
+  let now = Date.parse(task.startedAt);
+  const clock = t.mock.method(Date,"now",()=>now);
+  try {
+    for(const [elapsed,expected] of [[-10,1000],[4999,1000],[5000,2000],[19999,2000],[20000,5000],[120000,5000]]) {
+      now = Date.parse(task.startedAt) + elapsed;
+      const live = await poll();
+      assert.equal(live.status,"running");
+      assert.equal(live.durationMs,Math.max(0,elapsed));
+      assert.equal(live.retryAfterMs,expected);
+      assert.ok(!("command" in live || "cwd" in live || "stdout" in live || "stderr" in live || "output" in live));
+    }
+  } finally { clock.mock.restore(); }
+  assert.ok(!("retryAfterMs" in await status(taskId)));
+  await stopRunningCommand(taskId);
+  const stopped = await poll();
+  assert.equal(stopped.status,"cancelled");
+  assert.ok(!("retryAfterMs" in stopped));
+});
+
+test("a short command can finish in one waiting status poll in either format", async t => {
+  const {root,run} = await fixture(t);
+  const {taskId} = await run('node -e "setTimeout(()=>require(\'node:fs\').writeSync(1,\'ready\'),150)"');
+  const poll = (statusOnly:boolean) => runTool("get_task_status",
+    {taskId,statusOnly,waitMs:5000,_statusSample:true},[root]) as Promise<Record<string,unknown>>;
+  const [summary,full] = await Promise.all([poll(true),poll(false)]);
+  assert.equal(summary.status,"done");
+  assert.equal(summary.stdoutChars,5);
+  assert.ok(!("stdout" in summary || "retryAfterMs" in summary || "__statusSample" in summary));
+  assert.equal(full.stdout,"ready");
+  assert.equal(full.status,"done");
+  assert.ok(!("__statusSample" in full));
+});
+
+test("waiting polls are bounded and cannot block a status read or cancellation", {timeout:5000}, async t => {
+  const {root,run,status} = await fixture(t);
+  const {taskId} = await run();
+  const poll = (waitMs:number) => runTool("get_task_status",
+    {taskId,statusOnly:true,waitMs},[root]) as Promise<TaskView>;
+  assert.equal((await poll(10)).status,"running");
+  await assert.rejects(runTool("get_task_status",{taskId,waitMs:5},[root],{changeActive:()=>false}),
+    {code:"PERMISSION_DENIED"});
+  const waiting = Array.from({length:16},()=>poll(10_000));
+  assert.equal((await poll(10_000)).status,"running");
+  assert.equal((await status(taskId)).status,"running");
+  await runTool("cancel_task",{taskId},[root]);
+  for (const result of await Promise.all(waiting)) assert.equal(result.status,"cancelled");
+});
+
+test("running samples are per task and independent of poll format, paging and unflagged reads", async t => {
+  const {root,run} = await fixture(t);
+  await writeFile(join(root,"output.cjs"), `
+    const { existsSync, writeSync } = require("node:fs");
+    let step = 0;
+    setInterval(() => {
+      if (!existsSync("step-" + step)) return;
+      if (step === 0) writeSync(1,"x".repeat(990));
+      else writeSync(2,"y".repeat(10));
+      step++;
+    }, 10);
+    setTimeout(() => process.exit(1), 15000);
+  `);
+  const {taskId} = await runTool("execute_command", {
+    command:"node output.cjs",cwd:root,outputLimit:1000,waitMs:0,
+  }, [root]) as TaskView;
+  const poll = (args:Record<string,unknown>={}) => runTool("get_task_status",
+    {taskId,statusOnly:true,_statusSample:true,...args},[root]) as Promise<Record<string,unknown>>;
+  assert.ok(!("__statusSample" in await poll({_statusSample:"true"})));
+  assert.equal((await poll()).__statusSample,"first");
+  assert.equal((await poll({statusOnly:false,compact:true})).__statusSample,"unchanged");
+  const peer = await run();
+  assert.equal((await poll({taskId:peer.taskId})).__statusSample,"first");
+  for(const [step,stdout,stderr,truncated] of [[0,990,0,false],[1,990,10,false],[2,990,10,true]] as const){
+    await writeFile(join(root,"step-"+step),"");
+    for(let i=0;i<500;i++){
+      const current = await poll({_statusSample:false});
+      assert.ok(!("__statusSample" in current));
+      if(current.stdoutChars===stdout && current.stderrChars===stderr && current.truncated===truncated) break;
+      await delay(10);
+    }
+    const sample = await poll({statusOnly:false,offset:5,limit:1});
+    assert.equal(sample.__statusSample,"changed");
+    const same = await poll();
+    assert.deepEqual([same.stdoutChars,same.stderrChars,same.truncated,same.__statusSample],
+      [stdout,stderr,truncated,"unchanged"]);
+  }
+  await stopRunningCommand(taskId);
+  assert.ok(!("__statusSample" in await poll()));
+});
 
 test("command list returns fixed labels and timing only, newest live tasks first", async t => {
   const {run} = await fixture(t);
