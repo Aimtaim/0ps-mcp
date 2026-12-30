@@ -28,6 +28,25 @@ async function setup(t: TestContext) {
   return { base, root, ctx, req, run, requests };
 }
 
+test("chat import: byte-exact, confirmed, write once and isolated from normal team operations", async t => {
+  const {ctx,root,req,requests}=await setup(t);
+  const bytes=Buffer.from([137,80,78,71,0,255,10,13,0]);
+  const input={encoding:"base64",content:bytes.toString("base64")};
+  const file={...req("write_file","Foto.png",input),chatImport:true};
+  await assert.rejects(runTeamFile(req("write_file","bad.png",input),ctx),{code:"BAD_ARGS"});
+  await assert.rejects(runTeamFile({...file,role:"reader"},ctx),{code:"FORBIDDEN"});
+  await assert.rejects(runTeamFile({...file,input:{...file.input,overwrite:true}},ctx),{code:"BAD_ARGS"});
+  await assert.rejects(runTeamFile({...file,input:{...file.input,content:"!!!"}},ctx),{code:"BAD_ARGS"});
+  await assert.rejects(runTeamFile({...file,input:{...file.input,path:"../Foto.png"}},ctx),{code:"FORBIDDEN"});
+  await assert.rejects(runTeamFile({...file,input:{...file.input,path:"Foto.js"}},ctx),{code:"BAD_ARGS"});
+  await assert.rejects(runTeamFile(file,{...ctx,confirm:async()=>false}),{code:"PERMISSION_REQUIRED"});
+  await assert.rejects(readFile(join(root,"Foto.png")),{code:"ENOENT"});
+  await runTeamFile(file,ctx);
+  assert.match(requests.at(-1)!,/Chat · 9 B/);
+  await assert.rejects(runTeamFile(file,ctx),{code:"ALREADY_EXISTS"});
+  assert.deepEqual(await readFile(join(root,"Foto.png")),bytes);
+});
+
 test("team: developer edits are relative, conditional and require fresh local consent even in bypass", async t => {
   const { root, run, requests } = await setup(t);
   const list = await run("list_directory", ".");

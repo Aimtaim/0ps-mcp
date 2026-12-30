@@ -178,7 +178,17 @@ export async function projectChannel(dir:string,item:RecordEntry,gateway:string,
     }
     if(msg.type!=="tool"||typeof msg.requestId!=="string")return;
     const reply={type:"result",requestId:msg.requestId};
-    const fail=()=>{if(active())ws.send({...reply,error:{code:"FORBIDDEN",message:"Project request unavailable"}})};
+    const fail=(error?:unknown)=>{
+      if(!active())return;
+      // Expose only fixed, actionable chat outcomes, never native error
+      // messages, paths or approval failures. Other RPCs stay opaque.
+      const chat=item.teamId&&msg.tool==="team_file"&&msg.args?.op==="write_file"&&
+        (msg.args.chatImport===true||msg.args.chatSave===true);
+      const reason=chat&&error instanceof Error&&"code" in error?error.code:undefined;
+      const code=reason==="ALREADY_EXISTS"||reason==="TOO_LARGE"||
+        (reason==="BAD_ARGS"&&msg.args.chatImport===true)?reason:"FORBIDDEN";
+      ws.send({...reply,error:{code,message:"Project request unavailable"}});
+    };
     if(busy){fail();return}
     busy=true;
     void projectCall(ctx,msg.tool,msg.args).then(result=>{

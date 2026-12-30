@@ -2,7 +2,7 @@
 
 [Project overview and npm verification](../README.md) · [Permissions and data flow](../SECURITY.md) · [Original bilingual npm README](../device-agent/README.md) · [Deutsch](../device-agent/README.md#deutsch)
 
-This guide covers `@0ps/mcp` 0.4.69. You need Node.js 20 or later with npm. Use your own 0ps account for personal devices and team projects. Guests can receive support without an account.
+This guide covers `@0ps/mcp` 0.4.70. You need Node.js 20 or later with npm. Use your own 0ps account for personal devices and team projects. Guests can receive support without an account.
 
 [Connect a device](#connect-a-device) · [Manage access](#manage-access) · [Projects and teams](#projects-and-teams) · [Get support](#get-support) · [Watch activity](#watch-activity) · [Stop a command](#stop-a-command) · [Recover files](#recover-files) · [Update the agent](#update-the-agent) · [Terminal display](#terminal-display) · [Search source files](#search-source-files)
 
@@ -14,7 +14,7 @@ Open a terminal on the computer you want to connect. For a first test, choose a 
 npx @0ps/mcp
 ```
 
-In Windows Command Prompt and PowerShell, use `npx.cmd @0ps/mcp`. This also works if PowerShell blocks `npx.ps1`. You can keep your execution policy as it is. To run the exact version covered here, use `npx @0ps/mcp@0.4.69`.
+In Windows Command Prompt and PowerShell, use `npx.cmd @0ps/mcp`. This also works if PowerShell blocks `npx.ps1`. You can keep your execution policy as it is. To run the exact version covered here, use `npx @0ps/mcp@0.4.70`.
 
 1. Press **Enter** for **My devices**. For one folder, choose [Projects](#connect-one-folder-in-the-browser). The other choices are **Team devices** and **Support**.
 2. Check the suggested folder before pressing **Enter**, or enter the path to an existing folder.

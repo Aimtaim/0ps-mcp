@@ -12,8 +12,8 @@ import tarfile
 import tempfile
 
 ROOT = Path(__file__).resolve().parent / "device-agent"
-VERSION = "0.4.69"
-SRI = "sha512-eT9/2kTzm6hJyahAUgjbIHwmptWcF5xFIO6Sn/iziTNWAn8N4SjirlUP+zWx/XJp8vILuZY39qOCkUUG7SGsNQ=="
+VERSION = "0.4.70"
+SRI = "sha512-KVhxRCLHY4XIPsX1ddVokii23D5aFYCaEMuIRqTPwjSC/n4MeDpklJOc5Ch6oZzmZa7EMZbDTjWJOL7nh6Z1+Q=="
 META = {"LICENSE", "README.md", "package.json"}
 
 
@@ -63,7 +63,7 @@ def compare(archive, root=ROOT):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("archive", type=Path, help="Original @0ps/mcp@0.4.69 npm .tgz")
+    parser.add_argument("archive", type=Path, help="Original @0ps/mcp@0.4.70 npm .tgz")
     try:
         count = compare(parser.parse_args().archive)
     except (ValueError, OSError, tarfile.TarError, subprocess.CalledProcessError) as exc:

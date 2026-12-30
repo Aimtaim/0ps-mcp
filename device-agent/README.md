@@ -136,6 +136,10 @@ This snapshot opens no files and tests no writes. Check filesystem permissions, 
 
 ## Projects and teams
 
+### Save an attachment from team chat
+
+Open a file preview, choose **Save to project**, then select a project with active write access and a destination folder. Confirm the new file on the team device. Existing files are never overwritten. Images, PDFs and supported media require agent 0.4.70 or later. The limit is 1 MB per file. Browsing folders and saving files count towards the tool quota. Deleting the chat message leaves the project copy in place.
+
 ### Connect one folder in the browser
 
 Run `npx @0ps/mcp projects` on the computer containing the folder. Keep the terminal and local browser tab open. You need a graphical desktop. Your personal agent can keep running, and a device pairing is optional. Try `projects demo` with sample data first.
@@ -536,6 +540,8 @@ Vor dem Start legt der Agent neben seiner Konfiguration eine leere Markierungsda
 | Ablauf mit Beispieldaten ansehen | `npx @0ps/mcp projects demo` |
 | Team-Modus am Gerät im Terminal einrichten | `npx @0ps/mcp team` |
 | Hilfe zum Team-Modus anzeigen | `npx @0ps/mcp team --help` oder `npx @0ps/mcp help team` |
+
+**Dateien aus dem Teamchat übernehmen** · Öffne die Dateivorschau und wähle **Im Projekt speichern**. Wähle ein Projekt mit aktiver Schreibfreigabe und einen Ordner aus. Bestätige die neue Datei am Teamgerät. Bestehende Dateien bleiben unverändert. Für Bilder, PDF und unterstützte Medien brauchst du Agent 0.4.70 oder neuer. Die Grenze liegt bei 1 MB pro Datei. Ordnerabfragen und Speichern zählen zum Werkzeugkontingent. Wenn du die Nachricht löschst, bleibt die Kopie im Projekt erhalten.
 
 **Der Agent läuft schon?** Wenn bereits ein Team-Ordner eingerichtet ist, öffnet `npx @0ps/mcp@latest team` den Assistenten zu deinem Gerät. Der laufende Agent bleibt verbunden. Mit `npx @0ps/mcp open team` gelangst du zur allgemeinen Teamübersicht. Bei `npx @0ps/mcp projects` kann der Agent für **Meine Geräte** weiterlaufen. Warte vor dem Wechsel in den Team-Modus, bis alle Aufgaben abgeschlossen sind.
 

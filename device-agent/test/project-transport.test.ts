@@ -175,6 +175,35 @@ test("timed private write pairing binds role and duration and never grants a she
   assert.equal(f.requests.length,1);
 });
 
+test("project chat imports expose only safe error codes and keep the device approval", {timeout:12000},async t=>{
+  const f=await fixture(t,true),stop=await f.start();
+  const args={teamEpoch:f.checkHandshake(),teamId:f.teamId,memberId:f.memberId,root:f.root,
+    actor:"member@example.invalid",accessId:randomUUID(),role:"developer",op:"write_file",expiresAt:Date.now()+30000};
+  const existing={path:"sample.txt",content:"replacement",overwrite:false};
+  const image={path:"plan.png",encoding:"base64",content:"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/a9kAAAAASUVORK5CYII="};
+  const error=async(changes:object,code:string)=>{
+    const response=await f.call("team_file",{...args,...changes});
+    assert.deepEqual(response.error,{code,message:"Project request unavailable"});
+    assert.equal(response.result,undefined);
+  };
+  await error({input:existing},"FORBIDDEN");
+  await error({chatSave:true,input:existing},"ALREADY_EXISTS");
+  assert.equal(await readFile(join(f.root,"sample.txt"),"utf8"),"sample text");
+  await error({chatImport:true,input:{...image,content:"bad format"}},"BAD_ARGS");
+  await error({chatImport:true,input:{...image,content:Buffer.alloc(1_000_001).toString("base64")}},"TOO_LARGE");
+  await error({chatImport:true,input:image,memberId:randomUUID()},"FORBIDDEN");
+  f.replyWith("denied");
+  await error({chatImport:true,input:image},"FORBIDDEN");
+  await assert.rejects(readFile(join(f.root,image.path)),{code:"ENOENT"});
+  f.replyWith("allow");
+  assert.equal((await f.call("team_file",{...args,chatImport:true,input:image})).result.path,image.path);
+  await error({chatImport:true,input:image},"ALREADY_EXISTS");
+  assert.equal((await readFile(join(f.root,image.path))).toString("base64"),image.content);
+  assert.equal(f.confirmed(),5);
+  assert.equal(f.checks.length,5);
+  await f.disconnect(stop);
+});
+
 test("project channel enforces the local team, membership, epoch and write prompt", {timeout:12000},async t=>{
   const f=await fixture(t,true);
   const stop=await f.start();

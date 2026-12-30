@@ -2,7 +2,7 @@
 
 **English** · [Deutsch](SECURITY.de.md)
 
-This guide covers the 0ps device agent (`@0ps/mcp@0.4.69`). The [package comparison](README.md) shows whether the published files match your local build. To understand what the agent can access, you also need to review your device settings.
+This guide covers the 0ps device agent (`@0ps/mcp@0.4.70`). The [package comparison](README.md) shows whether the published files match your local build. To understand what the agent can access, you also need to review your device settings.
 
 ## Before you grant access
 

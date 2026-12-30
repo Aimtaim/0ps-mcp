@@ -147,12 +147,25 @@ function edit(before: string, input: Args): Buffer {
   return Buffer.from(before.replaceAll(oldText, () => newText));
 }
 
-async function changeFile(path: string, op: string, input: Args, check: () => void) {
+// Only the private team channel can provide this flag. Never widen the
+// generic write, support, edit or append paths to binary content.
+function importBytes(op:string,input:Args):Buffer {
+  if(op!=="write_file"||input.encoding!=="base64"||typeof input.content!=="string"||
+     !input.content||typeof input.path!=="string"||!/[.](png|jpg|jpeg|gif|webp|pdf|mp3|wav|webm|mp4)$/i.test(input.path)||
+     Object.keys(input).some(k=>!["path","content","encoding"].includes(k)))invalid();
+  if(input.content.length>4*Math.ceil(MAX_BYTES/3))sizeLimit();
+  const bytes=Buffer.from(input.content,"base64");
+  if(!bytes.length||bytes.toString("base64")!==input.content)invalid();
+  if(bytes.length>MAX_BYTES)sizeLimit();
+  return bytes;
+}
+
+async function changeFile(path: string, op: string, input: Args, check: () => void, imported?:Buffer) {
   const { expectedSha256, overwrite, encoding } = input;
   const append = input.append === true;
   if ((input.append != null && typeof input.append !== "boolean") ||
       (append && (op !== "write_file" || overwrite === true)) ||
-      (encoding != null && encoding !== "utf8")) invalid();
+      (!imported && encoding != null && encoding !== "utf8")) invalid();
   const existing = await lstat(path).catch((e: NodeJS.ErrnoException) => {
     if (e.code !== "ENOENT") throw e;
     return null;
@@ -169,10 +182,10 @@ async function changeFile(path: string, op: string, input: Args, check: () => vo
   };
   const before = existing ? await current() : "";
   if (op === "write_file" && (typeof input.content !== "string" || input.content.includes("\0"))) invalid();
-  const next = op === "write_file"
+  const next = imported ?? (op === "write_file"
     ? append ? Buffer.concat([Buffer.from(before), Buffer.from(input.content as string)])
       : Buffer.from(input.content as string)
-    : edit(before, input);
+    : edit(before, input));
   if (next.length > MAX_BYTES) sizeLimit();
 
   // Keep partial files out of the shared namespace. link() publishes a
@@ -204,6 +217,7 @@ async function dispatch(args: Args, ctx: TeamContext) {
   if (!args.input || typeof args.input !== "object" || Array.isArray(args.input)) invalid();
   const input = args.input as Args;
   const parts = checkPath(input.path, op);
+  const imported=args.chatImport===true?importBytes(op,input):undefined;
   const check = () => {
     if (expiresAt <= Date.now() || expiresAt > Date.now() + 60_000 || !ctx.connected()) deny();
     if (ctx.teamFolder !== root || !ctx.allowedDirs.includes(root) || !ctx.scopes?.includes("read") ||
@@ -219,7 +233,7 @@ async function dispatch(args: Args, ctx: TeamContext) {
   if (ask) {
     check();
     const detail = { path: input.path, overwrite: input.overwrite === true };
-    if (!(await ctx.confirm(op, detail, "Team · " + actor)))
+    if (!(await ctx.confirm(op, detail, (imported?"Team · Chat · "+imported.length+" B · ":"Team · ") + actor)))
       throw new TeamError("PERMISSION_REQUIRED", "Local confirmation required");
   }
   // A local prompt can outlive the grant or the socket.
@@ -233,7 +247,7 @@ async function dispatch(args: Args, ctx: TeamContext) {
       await mkdir(path, { mode: 0o700 });
       return { path: input.path, created: true };
     }
-    if (writes) return changeFile(path, op, input, fresh);
+    if (writes) return changeFile(path, op, input, fresh, imported);
     if (op === "get_file_info") return { path: input.path, ...await fileInfo(path) };
     if (list) {
       const names = (await readdir(path, { withFileTypes: true }))
