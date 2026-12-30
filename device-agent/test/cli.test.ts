@@ -600,6 +600,12 @@ test("Sprache: Systemvorgabe und explizite Auswahl", () => {
   assert.equal(effectiveLang({}, "de"), "de");
   assert.equal(effectiveLang({ OPS_LANG: "fr" }, "de"), "fr");
   assert.equal(effectiveLang({ LANG: "de_CH.UTF-8" }), "de");
+  for (const {code} of LANGUAGES) {
+    assert.equal(effectiveLang({ LANG: code + "_CH.UTF-8" }), code);
+    assert.equal(effectiveLang({}, undefined, () => code + "-CH"), code);
+  }
+  assert.equal(effectiveLang({ LC_MESSAGES: "fr_CH.UTF-8", LANG: "de_CH.UTF-8" }), "fr");
+  assert.equal(cliLang({ LANG: "fr_CH.UTF-8" }), "en");
   assert.equal(effectiveLang({ LANG: "de_CH.UTF-8" }, "en"), "en");
   assert.equal(effectiveLang({ LANG: "de_CH.UTF-8", LC_ALL: "C" }), "en");
   assert.equal(LANGUAGES.length, 10);

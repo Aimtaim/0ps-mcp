@@ -54,7 +54,7 @@ jobs:
       - name: Fetch the pinned npm package
         run: |
           if ! {
-            npm pack --ignore-scripts --registry=https://registry.npmjs.org/ @0ps/mcp@0.4.71
+            npm pack --ignore-scripts --registry=https://registry.npmjs.org/ @0ps/mcp@0.4.72
           } >/dev/null 2>&1; then
             echo '::error::Could not download the pinned npm package.'
             exit 1
@@ -62,7 +62,7 @@ jobs:
       - name: Check package privacy and compare a clean build with npm
         run: |
           if ! {
-            python3 verify.py 0ps-mcp-0.4.71.tgz
+            python3 verify.py 0ps-mcp-0.4.72.tgz
           } >/dev/null 2>&1; then
             echo '::error::The package failed the integrity, privacy or source comparison check.'
             exit 1

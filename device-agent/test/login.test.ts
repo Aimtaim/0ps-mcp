@@ -1,7 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { loginComparisonBlock } from "../src/format.js";
-import { helpText, parseArgs } from "../src/cli.js";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { helpText, LANGUAGES, parseArgs } from "../src/cli.js";
 import {
   getSession, LoginError, logoutSession, pairWithSession, pollGoogleSession,
   startGoogleTerminal, startOtp, unpairDevice, verifyOtp, type LoginFetchFn,
@@ -40,7 +45,7 @@ test("OTP: start + verify liefert Session, Code nur im Verify-Body", async () =>
   assert.deepEqual(session, { token: "sess", email: "a@example.test", method: "otp", expiresAt: 123 });
   assert.equal(seen[0].url, "https://gw/auth/otp/start");
   assert.equal(seen[1].url, "https://gw/auth/otp/verify");
-  assert.deepEqual(JSON.parse(seen[0].body!), { email: "a@example.test" });
+  assert.deepEqual(JSON.parse(seen[0].body!), { email: "a@example.test", lang: "en" });
   assert.deepEqual(JSON.parse(seen[1].body!), {
     challengeId: "ch1", email: "a@example.test", code: "424242", terminalFactor: true,
   });
@@ -48,6 +53,52 @@ test("OTP: start + verify liefert Session, Code nur im Verify-Body", async () =>
     verifyOtp(fakeFetch([{ status: 401, body: { code: "OTP_INVALID" } }]),
       "https://gw", "ch1", "a@example.test", "000000"),
     (e: unknown) => e instanceof LoginError && e.code === "otp_invalid");
+});
+
+test("OTP: send only the selected 0ps locale and email for all ten languages", async () => {
+  const email = "mail@example.invalid";
+  const languages = LANGUAGES.map(({ code }) => code);
+  assert.equal(languages.length, 10);
+  for (const lang of languages) {
+    const seen = [];
+    const fetchFn = fakeFetch([{ status: 200, body: { challengeId: "test", expiresInSec: 600 } }], seen);
+    await startOtp(fetchFn, "https://gateway.invalid", email, lang);
+    assert.equal(seen.length, 1);
+    assert.deepEqual(JSON.parse(seen[0].body), { email, lang });
+  }
+});
+
+test("OTP login honours flag, environment, profile and system locale before falling back to English", t => {
+  const home = mkdtempSync(join(tmpdir(), "ops-mail-lang-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const config = join(home, "profile.json");
+  const mock = join(home, "mail.mjs");
+  const email = "mail@example.invalid";
+  // Stop at the first request, without opening a socket or requesting a code.
+  writeFileSync(mock, `
+    process.stdin.isTTY = process.stderr.isTTY = true;
+    globalThis.fetch = async (url, init) => {
+      console.log(JSON.stringify([url, init.method, JSON.parse(init.body)]));
+      return Response.json({}, {status: 404});
+    };
+  `);
+  const run = (expected: string, saved?: string, override?: string, flag?: string, locale = "fr_CH.UTF-8") => {
+    writeFileSync(config, JSON.stringify({ language: saved, gateway: "https://gateway.invalid" }));
+    const result = spawnSync(process.execPath, ["--import", pathToFileURL(mock).href,
+      fileURLToPath(new URL("../src/agent.js", import.meta.url)), "login", "--email", email,
+      "--config", config, ...(flag ? ["--lang", flag] : [])], {
+      cwd: home, timeout: 10000, encoding: "utf8",
+      env: { HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: home, SystemRoot: process.env.SystemRoot,
+        NO_COLOR: "1", OPS_NO_UPDATE_CHECK: "1", OPS_LANG: override, LANG: locale },
+    });
+    assert.equal(result.status, 1, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout), ["https://gateway.invalid/auth/otp/start", "POST", { email, lang: expected }]);
+  };
+  run("ja", "it", "pt", "ja");
+  run("pt", "it", "pt_BR");
+  run("it", "it");
+  run("fr");
+  run("en", "invalid", "invalid", undefined, "C.UTF-8");
 });
 
 test("Flag aus (404): klare not_enabled-Meldung mit Browser-Fallback", async () => {

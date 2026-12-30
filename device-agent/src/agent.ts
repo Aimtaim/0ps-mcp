@@ -471,7 +471,7 @@ async function loginWithOtp(gateway: string, cfg: Config, opts: CliOptions): Pro
   const email = (opts.email ?? await ask(tr("Email  ", "E-Mail  "))).trim().toLowerCase();
   if (!/^[^\s@]+@[^\s@]+$/.test(email)) throw new CliError(
     tr("Enter a valid email address.", "Gib eine gültige E-Mail-Adresse ein."), "npx @0ps/mcp login");
-  const { challengeId } = await startOtp(fetchFn, gateway, email);
+  const { challengeId } = await startOtp(fetchFn, gateway, email, currentLang);
   console.error(tr("Check your inbox for the six-digit code.", "Prüfe dein Postfach auf den sechsstelligen Code."));
   const code = (await ask(tr("Email code (hidden)  ", "E-Mail-Code (verdeckt)  "), true)).trim();
   cfg.session = await withConfirmation("login", terminalLang(), onProgress => verifyOtp(fetchFn, gateway, challengeId, email, code, {
@@ -1483,7 +1483,7 @@ function logoFeedback(action: CliOptions["logoAction"], env = process.env) {
   });
 }
 
-async function main(argv: string[], menuLang?:CliLang): Promise<number> {
+async function main(argv: string[], menuLang?: LangCode): Promise<number> {
   let opts: CliOptions;
   try {
     const flag = argv.findIndex(a => a === "--lang" || a.startsWith("--lang="));
@@ -1531,22 +1531,24 @@ async function main(argv: string[], menuLang?:CliLang): Promise<number> {
       console.error(terminalOnlyNotice(terminalLang()));
       return 1;
     }
+    // Keep the full language for mail even when the menu itself falls back to English.
+    const selectedLang = currentLang;
     const dialog = {lang:terminalLang(),ask,show:(line:string)=>console.error(line)};
     if (opts.command === "display") {
       const screen = () => ({columns:process.stderr.columns,rows:process.stderr.rows,isTty:isInteractive()});
       return await editTerminalPreferences({config:cliLocation().config,screen,...dialog}) ? 0 : 1;
     }
     const next = await chooseTerminalCommand({...dialog,dispatch:async args=>{
-      try { await main(args,dialog.lang); }
+      try { await main(args,selectedLang); }
       catch (error) {
         if (error instanceof Cancelled) throw error;
         console.error(failureText(error,activeCommand,terminalLang()));
       } finally {
         activeCommand = "menu";
-        currentLang = dialog.lang;
+        currentLang = selectedLang;
       }
     }});
-    return next ? main(next,dialog.lang) : 0;
+    return next ? main(next,selectedLang) : 0;
   }
   if (opts.logo === "setup") {
     if (!isInteractive() || !screen.isTty) {

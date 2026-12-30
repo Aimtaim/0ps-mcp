@@ -1,7 +1,7 @@
 import type { WaitProgress, WaitState } from "./confirmation.js";
-import { gatewayAddress } from "./cli.js";
+import { gatewayAddress, normalizeLang, type LangCode } from "./cli.js";
 // Terminal-Login gegen das Gateway (siehe docs/terminal-login.md):
-//   POST /auth/otp/start            {email} -> {challengeId, expiresInSec}
+//   POST /auth/otp/start            {email,lang} -> {challengeId, expiresInSec}
 //   POST /auth/otp/verify           {challengeId,email,code,terminalFactor} -> Session | 202
 //   POST /auth/terminal/google/start -> {flowToken, authUrl, ...}
 //   POST /auth/terminal/google/poll  {flowToken} -> pending|approved+Session
@@ -95,10 +95,10 @@ function toSession(data: Record<string, unknown>): SessionInfo {
 }
 
 export async function startOtp(
-  fetchFn: LoginFetchFn, gateway: string, email: string,
+  fetchFn: LoginFetchFn, gateway: string, email: string, lang: LangCode = "en",
 ): Promise<{ challengeId: string; expiresInSec: number }> {
   const { status, data } = await request(fetchFn, gateway, "/auth/otp/start", {
-    method: "POST", body: { email },
+    method: "POST", body: { email, lang: normalizeLang(lang) ?? "en" },
   });
   if (status < 200 || status >= 300) fail(status, "Anmeldecode anfordern");
   const challengeId = data.challengeId;

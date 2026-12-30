@@ -3,7 +3,7 @@
 // getrennten System-Scopes aus dem Gateway-Grant und Owner-Bestätigung.
 // Secret-Dateien brauchen zusaetzlich system-secrets. Shell-Sudo bleibt
 // immer blockiert. Altname bypass migriert sicher zu folder-bypass.
-export const AGENT_VERSION = "0.4.71";
+export const AGENT_VERSION = "0.4.72";
 export const PERMISSION_MODES = ["folder-bypass", "system-bypass", "ask", "read-only", "custom"] as const;
 export const SCOPES = ["read", "write", "shell", "system-read", "system-write", "system-shell", "system-secrets"] as const;
 export type Scope = (typeof SCOPES)[number];

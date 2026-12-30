@@ -500,7 +500,7 @@ export function effectiveLang(env: NodeJS.ProcessEnv = process.env, saved?: Lang
   if (choice) return choice;
   // A native Windows console normally has no LANG, even on a German desktop.
   const locale = env.LC_ALL || env.LC_MESSAGES || env.LANG || systemLocale();
-  return /^de([_.@-]|$)/i.test(locale) ? "de" : "en";
+  return normalizeLang(locale.split(/[.@]/, 1)[0]) ?? "en";
 }
 export type CliLang = "en" | "de";
 export const cliLang = (env: Record<string, string | undefined> = process.env, saved?: LangCode): CliLang =>
