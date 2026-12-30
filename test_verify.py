@@ -3,8 +3,58 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import verify
+
+
+class WorkflowTests(unittest.TestCase):
+    def test_main_and_matching_release_tag(self):
+        verify.check_workflow_ref("push", "refs/heads/main")
+        verify.check_workflow_ref("workflow_dispatch", "refs/heads/main")
+        verify.check_workflow_ref("push", "refs/tags/v" + verify.VERSION)
+        with patch.object(verify, "VERSION", "10.0.123"):
+            verify.check_workflow_ref("push", "refs/tags/v10.0.123")
+
+    def test_unrelated_events_branches_and_lookalike_tags(self):
+        tag = "refs/tags/v" + verify.VERSION
+        for event, ref in [
+            ("pull_request", "refs/heads/main"),
+            ("workflow_dispatch", tag),
+            ("workflow_dispatch", "refs/heads/develop"),
+            ("push", "refs/heads/v" + verify.VERSION),
+            ("push", "refs/tags/" + verify.VERSION),
+            ("push", tag + "-rc.1"),
+            ("push", tag + "+build"),
+            ("push", tag + "/extra"),
+            ("push", tag + "\n"),
+        ]:
+            with self.subTest(event=event, ref=ref), self.assertRaises(ValueError):
+                verify.check_workflow_ref(event, ref)
+        with patch.object(verify, "VERSION", "1.2.3"), self.assertRaises(ValueError):
+            verify.check_workflow_ref("push", "refs/tags/v1.2.30")
+
+    def test_even_matching_tags_require_a_stable_version(self):
+        for version in ("01.2.3", "1.02.3", "1.2.03", "1.2", "1.2.3.4", "1.2.3-rc.1", "1.2.3+build"):
+            with self.subTest(version=version), patch.object(verify, "VERSION", version):
+                with self.assertRaises(ValueError):
+                    verify.check_workflow_ref("push", "refs/tags/v" + version)
+
+
+class PrivacyTests(unittest.TestCase):
+    def test_clean_package_and_synthetic_marker(self):
+        verify.check_privacy({"README.md": b"See https://0ps.ch", "dist/app.js": b"export {}"})
+        marker = b"fixture" + b"@" + b"private.invalid"
+        for name in ["README.md", "dist/app.js"]:
+            with self.subTest(name=name), self.assertRaises(ValueError) as err:
+                verify.check_privacy({"LICENSE": b"Apache-2.0", name: marker})
+            self.assertEqual(str(err.exception), "A package file failed the privacy check.")
+
+    def test_reject_before_compilation(self):
+        with patch.object(verify, "check_release"), patch.object(verify, "verified_files",
+                return_value={"package.json": b"fixture" + b"%40" + b"private.invalid"}), \
+                self.assertRaisesRegex(ValueError, "privacy check"):
+            verify.compare(Path("synthetic.tgz"))
 
 
 class ReleaseTests(unittest.TestCase):

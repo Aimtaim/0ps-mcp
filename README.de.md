@@ -2,6 +2,8 @@
 
 [English](README.md) · **Deutsch**
 
+[![npm-Vergleich auf main](https://github.com/Aimtaim/0ps-mcp/actions/workflows/verify.yml/badge.svg?branch=main)](https://github.com/Aimtaim/0ps-mcp/actions/workflows/verify.yml?query=branch%3Amain)
+
 Mit 0ps gibst du einem KI-Chat Zugriff auf ausgewählte Ordner deines Rechners. Hier kannst du den lokalen Agenten prüfen und mit dem veröffentlichten npm-Paket vergleichen, bevor du ein Gerät verbindest.
 
 [Quellcode](device-agent/src/) · [Berechtigungen und Datenfluss](SECURITY.de.md) · [Bedienung](docs/CLI.de.md) · [@0ps/mcp 0.4.71 auf npm](https://www.npmjs.com/package/@0ps/mcp/v/0.4.71) · [Apache-2.0](LICENSE)
@@ -64,7 +66,11 @@ npm run build
 npm test
 ```
 
-Die Tests erzeugen temporäre Dateien, starten lokale Prozesse und öffnen für einige Fälle lokale Verbindungen. Der Befehl `test:gateway` im originalen npm-Manifest benötigt zusätzlich die interne Serverumgebung. Er gehört nicht zu dieser Testsuite. Die [manuelle GitHub-Prüfung](.github/workflows/verify.yml) verwendet dieselben Prüfschritte ohne Veröffentlichungsberechtigung.
+Die Tests erzeugen temporäre Dateien, starten lokale Prozesse und öffnen für einige Fälle lokale Verbindungen. Der Befehl `test:gateway` im originalen npm-Manifest benötigt zusätzlich die interne Serverumgebung. Er gehört nicht zu dieser Testsuite.
+
+Der [GitHub-Workflow](.github/workflows/verify.yml) prüft Änderungen auf `main` und neue stabile Versions-Tags. Das Statussymbol zeigt das Ergebnis für `main`. Für eine bestimmte Version findest du den zugehörigen Commit in den [Prüfläufen](https://github.com/Aimtaim/0ps-mcp/actions/workflows/verify.yml). Für ältere Tags kannst du den lokalen Vergleich oben verwenden.
+
+Der Workflow hat nur Lesezugriff auf das Repository. Er [durchsucht das Paket](release/privacy.py) nach typischen Mustern für persönliche E-Mail-Adressen, lokale Pfade und Zugangsdaten. Das öffentliche Protokoll nennt den fehlgeschlagenen Schritt. Testausgaben und Treffer bleiben ausgeblendet.
 
 Du kannst auch den [npm-Versand lokal prüfen](release/README.md). Der Test vergleicht das Paket und die ausgehenden Metadaten mit einer Test-Registry auf deinem Rechner. Die öffentliche Registry ergänzt die Angaben zum Herausgeber separat.
 

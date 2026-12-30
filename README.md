@@ -2,6 +2,8 @@
 
 **English** · [Deutsch](README.de.md)
 
+[![npm comparison on main](https://github.com/Aimtaim/0ps-mcp/actions/workflows/verify.yml/badge.svg?branch=main)](https://github.com/Aimtaim/0ps-mcp/actions/workflows/verify.yml?query=branch%3Amain)
+
 0ps lets you give an AI chat access to selected folders on your computer through the Model Context Protocol (MCP). Before connecting a device, you can inspect the agent, review its permissions and compare a local build with the package published on npm.
 
 [Source code](device-agent/src/) · [Permissions and data flow](SECURITY.md) · [CLI guide](docs/CLI.md) · [@0ps/mcp 0.4.71 on npm](https://www.npmjs.com/package/@0ps/mcp/v/0.4.71) · [Apache-2.0](LICENSE)
@@ -68,7 +70,11 @@ npm run build
 npm test
 ```
 
-The tests create temporary files, start local processes and sometimes open local network connections. The original package manifest also lists `test:gateway`, which requires an internal server environment and runs separately. The [manual GitHub workflow](.github/workflows/verify.yml) runs the verification steps with read-only repository access.
+The tests create temporary files, start local processes and sometimes open local network connections. The original package manifest also lists `test:gateway`, which requires an internal server environment and runs separately.
+
+The [GitHub workflow](.github/workflows/verify.yml) checks pushes to `main` and new stable version tags. The badge tracks `main`. For a particular release, look for its commit in the [workflow runs](https://github.com/Aimtaim/0ps-mcp/actions/workflows/verify.yml). For older tags, use the local comparison above.
+
+The workflow has read-only access to the repository. It [scans the package](release/privacy.py) for common signs of personal email addresses, local paths and credentials. If a step fails, the public log identifies the step and hides test output and matches.
 
 You can also [inspect the npm upload locally](release/README.md). This checks the package and outgoing metadata against a test registry on your computer. The public registry adds publisher details separately.
 

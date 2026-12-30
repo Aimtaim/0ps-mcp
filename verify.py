@@ -11,10 +11,25 @@ import sys
 import tarfile
 import tempfile
 
+from release.privacy import clean
+
 ROOT = Path(__file__).resolve().parent / "device-agent"
 VERSION = "0.4.71"
 SRI = "sha512-8Cl4dSg0NEpqZJV7u6CTRMFyTFipgAhZZflrWC/c8rn+yuVxAQVXQVz2R4KHjZ+/NiQfDa6xd2VBUw+4fdxsOA=="
 META = {"LICENSE", "README.md", "package.json"}
+
+
+def check_workflow_ref(event, ref):
+    """Only main and a push of the exact stable release tag can verify a release."""
+    number = r"(?:0|[1-9][0-9]*)"
+    if not re.fullmatch(rf"{number}\.{number}\.{number}", VERSION):
+        raise ValueError("Expected a stable release version.")
+    if (event, ref) not in {
+        ("push", "refs/heads/main"),
+        ("workflow_dispatch", "refs/heads/main"),
+        ("push", f"refs/tags/v{VERSION}"),
+    }:
+        raise ValueError("Unexpected workflow event or release reference.")
 
 
 def check_package(package, label):
@@ -81,9 +96,16 @@ def verified_files(archive):
     return files
 
 
+def check_privacy(files):
+    """Scan package contents offline, without echoing matches or filenames."""
+    if not all(clean(data) for data in files.values()):
+        raise ValueError("A package file failed the privacy check.")
+
+
 def compare(archive, root=ROOT):
     check_release(root)
     published = verified_files(archive)
+    check_privacy(published)
     tsc = root / "node_modules/typescript/bin/tsc"
     if not tsc.is_file():
         raise ValueError("Run npm ci --ignore-scripts in device-agent first.")

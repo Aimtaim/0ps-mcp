@@ -1,33 +1,83 @@
 name: Check agent against npm
 on:
+  push:
+    branches: [main]
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   compare:
+    if: >-
+      (github.event_name == 'push' && !github.event.deleted) ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-24.04
     timeout-minutes: 12
+    env:
+      NPM_CONFIG_FETCH_RETRIES: '0'
+      NPM_CONFIG_LOGS_MAX: '0'
+      NPM_CONFIG_UPDATE_NOTIFIER: 'false'
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+      - name: Check the triggering ref and release files
+        run: |
+          if ! python3 -B - >/dev/null 2>&1 <<'PY'
+          import os
+          import verify
+          verify.check_workflow_ref(os.environ['GITHUB_EVENT_NAME'], os.environ['GITHUB_REF'])
+          verify.check_release()
+          PY
+          then
+            echo '::error::The source reference or release files do not match the pinned version.'
+            exit 1
+          fi
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '22.19.0'
           package-manager-cache: false
       - name: Install locked dependencies
-        run: npm ci --ignore-scripts --no-audit --no-fund
         working-directory: device-agent
+        run: |
+          if ! npm ci --ignore-scripts --no-audit --no-fund >/dev/null 2>&1; then
+            echo '::error::Could not install the locked dependencies.'
+            exit 1
+          fi
       - name: Check release references and privacy rules
         run: |
-          python3 -m unittest test_verify
-          python3 -m unittest discover -s release
-      - name: Compare clean compilation with published contents
+          if ! python3 -B -m unittest test_verify >/dev/null 2>&1 ||
+             ! python3 -B -m unittest discover -s release >/dev/null 2>&1; then
+            echo '::error::The release or privacy tests failed.'
+            exit 1
+          fi
+      - name: Fetch the pinned npm package
         run: |
-          npm pack --ignore-scripts --registry=https://registry.npmjs.org/ @0ps/mcp@0.4.71
-          python3 verify.py 0ps-mcp-0.4.71.tgz
+          if ! {
+            npm pack --ignore-scripts --registry=https://registry.npmjs.org/ @0ps/mcp@0.4.71
+          } >/dev/null 2>&1; then
+            echo '::error::Could not download the pinned npm package.'
+            exit 1
+          fi
+      - name: Check package privacy and compare a clean build with npm
+        run: |
+          if ! {
+            python3 verify.py 0ps-mcp-0.4.71.tgz
+          } >/dev/null 2>&1; then
+            echo '::error::The package failed the integrity, privacy or source comparison check.'
+            exit 1
+          fi
+      - name: Build the agent
+        working-directory: device-agent
+        run: |
+          if ! npm run build >/dev/null 2>&1; then
+            echo '::error::The agent build failed.'
+            exit 1
+          fi
       - name: Run agent tests
         working-directory: device-agent
         run: |
-          npm run build
-          npm test
+          if ! npm test >/dev/null 2>&1; then
+            echo '::error::The agent tests failed.'
+            exit 1
+          fi
