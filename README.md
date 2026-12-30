@@ -1,38 +1,44 @@
-# 0ps · Lokaler MCP-Agent
+# 0ps · Local MCP agent
 
-Mit 0ps gibst du einem KI-Chat Zugriff auf ausgewählte Ordner deines Rechners. Hier kannst du den lokalen Agenten prüfen und mit dem veröffentlichten npm-Paket vergleichen, bevor du ein Gerät verbindest.
+**English** · [Deutsch](README.de.md)
 
-[Quellcode](device-agent/src/) · [Berechtigungen und Datenfluss](SECURITY.md) · [Bedienung](device-agent/README.md) · [@0ps/mcp 0.4.68 auf npm](https://www.npmjs.com/package/@0ps/mcp/v/0.4.68) · [Apache-2.0](LICENSE)
+0ps lets you give an AI chat access to selected folders on your computer through the Model Context Protocol (MCP). Before connecting a device, you can inspect the agent, review its permissions and compare a local build with the package published on npm.
 
-## 0ps im Terminal
+[Source code](device-agent/src/) · [Permissions and data flow](SECURITY.md) · [CLI guide](docs/CLI.md) · [@0ps/mcp 0.4.68 on npm](https://www.npmjs.com/package/@0ps/mcp/v/0.4.68) · [Apache-2.0](LICENSE)
+
+<a name="0ps-im-terminal"></a>
+
+## Terminal demo
 
 <picture>
-  <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/0ps-terminal.png">
-  <img src="docs/media/0ps-terminal.gif" width="100%" alt="Im Beispielprofil Studio sind Film und Intern freigegeben. Nach der Vorschau wird nur noch Film in der lokalen Freigabeliste gespeichert.">
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/0ps-terminal-en.png">
+  <img src="docs/media/0ps-terminal-en.gif" width="100%" alt="The Studio profile shares Video and Private. After reviewing a change and saving it, only Video remains on the local list.">
 </picture>
 
-[**Erste Schritte** · MP4 · 25 s](docs/media/0ps-einstieg.mp4?raw=true) · [**Eine Freigabe entfernen** · MP4 · 41 s](docs/media/0ps-ordner.mp4?raw=true)
+[**Getting started** · MP4 · 25 s](docs/media/0ps-getting-started.mp4?raw=true) · [**Stop sharing a folder** · MP4 · 41 s](docs/media/0ps-folder-access.mp4?raw=true)
 
-Im zweiten Video entfernst du `Intern` aus der lokalen Freigabeliste. Mit `5` öffnest du die Vorschau und mit `j` speicherst du die Änderung. Sie gilt ab dem nächsten Start des Agenten. Beide Ordner und ihre Dateien bleiben auf dem Rechner.
+The second video uses the optional `0ps` command. You can open the same menu with `npx @0ps/mcp folders`. To remove `Private` from the local list, stop the agent before saving. Choose `2` to remove a folder, then select `Private`. Press `5` to preview the change and `y` to save it. The change takes effect the next time the agent starts. Both folders and their files stay on disk.
 
-Die Aufnahmen zeigen Version `0.4.68` mit fiktiven Daten. `npx @0ps/mcp folders list` zeigt die lokal gespeicherten Ordner. Die aktiven Rechte prüfst du bei bestehender Anmeldung mit `npx @0ps/mcp folders check`.
+The demos use version `0.4.68` and sample data. Run `npx @0ps/mcp folders list` to see the folders saved on this device. To check active permissions at the gateway, sign in and run `npx @0ps/mcp folders check`.
 
-## Was läuft auf meinem Rechner?
+## What runs on my computer?
 
-Wenn du etwa um den Inhalt einer Datei bittest, empfängt der Agent den Auftrag vom Gateway. Er prüft die Freigabe und den Pfad, liest die Datei lokal und schickt das Ergebnis über das Gateway an den anfragenden Client. Im Modus `ask` kann ein erlaubter Lesezugriff ohne weitere Rückfrage erfolgen. Shell-Befehle benötigen eine eigene Freigabe und laufen mit den Rechten deines Benutzerkontos.
+When you ask to read a file, the agent receives the request from the gateway. It checks the permissions and the file path, reads the file locally and returns the result to the requesting client through the gateway. In `ask` mode, the agent can perform an allowed read without another prompt. Shell commands require separate permission and run with the privileges of your local user account.
 
-| Das möchtest du prüfen | Einstieg in den Code |
+| Question | Where to look |
 | --- | --- |
-| Wie wird mein Rechner gekoppelt? | [Anmeldung](device-agent/src/login.ts) · [Kopplung](device-agent/src/pairing.ts) · [Verbindung](device-agent/src/ws.ts) |
-| Wer entscheidet, ob ein Zugriff erlaubt ist? | [Modi und Rechte](device-agent/src/permissions.ts) · [Ordnergrenzen](device-agent/src/guard.ts) · [Bestätigung](device-agent/src/confirmation.ts) |
-| Wo werden Aufträge ausgeführt und Antworten verschickt? | [Agent](device-agent/src/agent.ts) · [Werkzeuge](device-agent/src/tools.ts) · [Prozesse](device-agent/src/command-tree.ts) |
-| Was wird dauerhaft installiert? | [Lokaler Befehl](device-agent/src/local-command.ts) · [Autostart](device-agent/src/service.ts) · [Updates](device-agent/src/update-release.ts) |
+| How does my device connect? | [Sign-in](device-agent/src/login.ts) · [Pairing](device-agent/src/pairing.ts) · [Connection](device-agent/src/ws.ts) |
+| How does the agent decide what to allow? | [Permissions](device-agent/src/permissions.ts) · [Folder boundaries](device-agent/src/guard.ts) · [Confirmation](device-agent/src/confirmation.ts) |
+| Where does the agent run tasks and send results? | [Agent](device-agent/src/agent.ts) · [Tools](device-agent/src/tools.ts) · [Processes](device-agent/src/command-tree.ts) |
+| What stays installed on my device? | [Local command](device-agent/src/local-command.ts) · [Startup service](device-agent/src/service.ts) · [Updates](device-agent/src/update-release.ts) |
 
-## Stimmt der Quellcode mit npm überein?
+<a name="stimmt-der-quellcode-mit-npm-überein"></a>
 
-Nutze für die Prüfung einen frischen Checkout. Getestet wurde mit Node.js 22.19.0, npm 11.6.0 und Python 3. Ein 0ps-Konto ist dafür nicht erforderlich. Lies zuerst [package.json](device-agent/package.json), [package-lock.json](device-agent/package-lock.json) und [verify.py](verify.py).
+## Verify the npm package
 
-Führe im Stammverzeichnis des Repositorys folgende Befehle aus.
+Start with a fresh checkout. We tested these steps with Node.js 22.19.0, npm 11.6.0 and Python 3. You can run the comparison without a 0ps account. Review [package.json](device-agent/package.json), [package-lock.json](device-agent/package-lock.json) and [verify.py](verify.py) first.
+
+Run these commands from the repository root.
 
 ```sh
 npm ci --prefix device-agent --ignore-scripts --no-audit --no-fund
@@ -40,17 +46,17 @@ npm pack --ignore-scripts --registry=https://registry.npmjs.org/ @0ps/mcp@0.4.68
 python3 verify.py 0ps-mcp-0.4.68.tgz
 ```
 
-Unter Windows kannst du `npm.cmd` und `py -3` verwenden. Der Vergleich prüft die SHA-512-Prüfsumme des Archivs, kompiliert die Quellen in ein leeres temporäres Verzeichnis und vergleicht jede der 89 JavaScript-Dateien sowie `package.json`, `README.md` und `LICENSE` byteweise. Ein Unterschied beendet die Prüfung mit einem Fehler. Der Agent wird dabei nicht gestartet.
+On Windows, use `npm.cmd` and `py -3` if needed. The script checks the archive’s SHA-512 digest, compiles the source into an empty temporary directory and compares all 89 JavaScript files plus `package.json`, `README.md` and `LICENSE` byte for byte. It exits with an error if any file differs. The script does not start the agent.
 
-Die erwartete Prüfsumme kannst du unabhängig im Feld `dist.integrity` der [npm-Metadaten](https://registry.npmjs.org/@0ps%2Fmcp/0.4.68) nachsehen.
+You can independently check the expected digest in the `dist.integrity` field of the [npm metadata](https://registry.npmjs.org/@0ps%2Fmcp/0.4.68).
 
 ```text
 sha512-kovPoV4PTeQD5Pl4Z/7B8+Qsl/TKaHYXHbyYILoY96cdPbYMfj0uO4uQhTabl+/Gttso0TVxmWj0bvDdcNcf2w==
 ```
 
-Die Übereinstimmung gilt für die Inhalte dieses einen npm-Pakets. Die Prüfung bewertet weder die separat installierten Abhängigkeiten noch das Verhalten des gehosteten Gateways. Sie ersetzt keine Sicherheitsprüfung. Neuere Versionen müssen getrennt verglichen werden.
+A match covers the files shipped in this version of the npm package. Separately installed dependencies and the hosted gateway fall outside this check. Each new version needs its own comparison. A full security review also requires examining what the code does.
 
-## Tests ausführen
+## Run the tests
 
 ```sh
 cd device-agent
@@ -58,12 +64,12 @@ npm run build
 npm test
 ```
 
-Die Tests erzeugen temporäre Dateien, starten lokale Prozesse und öffnen für einige Fälle lokale Verbindungen. Der Befehl `test:gateway` im originalen npm-Manifest benötigt zusätzlich die interne Serverumgebung. Er gehört nicht zu dieser Testsuite. Die [manuelle GitHub-Prüfung](.github/workflows/verify.yml) verwendet dieselben Prüfschritte ohne Veröffentlichungsberechtigung.
+The tests create temporary files, start local processes and sometimes open local network connections. The original package manifest also lists `test:gateway`, which requires an internal server environment and runs separately. The [manual GitHub workflow](.github/workflows/verify.yml) runs the verification steps with read-only repository access.
 
-## Umfang dieser Version
+## What this release includes
 
-Die Quellen unter `device-agent/src` enthalten auch die eingebetteten Terminalgrafiken und Schriftdaten. Die Testdaten verwenden fiktive Namen. Das Gateway, die Weboberfläche, der Cloud-Betrieb und interne Entwicklungswerkzeuge liegen ausserhalb dieses Repositorys.
+The sources in `device-agent/src` include the embedded terminal graphics and font data. Test fixtures use fictional names. This repository excludes the gateway, web interface, cloud infrastructure and internal development tools.
 
-**Warum steht im Code noch LocalBridge?** Das ist der frühere Projektname. Unter anderem verwenden der ältere Befehlsalias, gespeicherte Profile, Autostart-Dienste und die Erkennung bestehender Installationen weiterhin diese Kennung. Beide Befehlsnamen im npm-Paket starten dieselbe Datei.
+**Why do some files still say LocalBridge?** LocalBridge was the original project name. The agent keeps that name in the older command alias, saved profiles, startup services and checks for existing installations. Both command names in the npm package run the same file.
 
-[Probleme vertraulich melden](SECURITY.md#kontakt) · [0ps-Anleitung](https://gateway.0ps.ch/anleitung)
+[Report a security issue privately](SECURITY.md#contact) · [0ps setup guide](https://gateway.0ps.ch/anleitung)
