@@ -221,7 +221,7 @@ export async function guardNewPath(allowedDirs: string[], p: string, opts: Guard
 const COMMAND_SECRET_RE = new RegExp([
   String.raw`(?<!(?<![\\/])\b(?:process|import\.meta|Deno))\.env(?![A-Za-z0-9])(?!\.(?:example|sample|template)\b)`,
   String.raw`\.dev\.vars\b`, String.raw`\.envrc\b`,
-  String.raw`\.ssh\/`, String.raw`\.aws\/`, String.raw`\.gnupg\/`,
+  String.raw`\.ssh[\\/]`, String.raw`\.aws[\\/]`, String.raw`\.gnupg[\\/]`,
   String.raw`id_(?:rsa|ed25519)`, String.raw`\.npmrc`, String.raw`\.netrc`,
   String.raw`(?<=[A-Za-z0-9_*?\]})\\/-])\.(?:pem|key)\b`,
 ].join("|"), "i");
@@ -230,12 +230,13 @@ export function namesSecretFile(text: string): boolean {
   return COMMAND_SECRET_RE.test(text);
 }
 
-const PRIVILEGE_RE = /(^|[\s;&|()\"'`])(?:[^\s;&|()\"'`]*\/)?(sudo|doas|pkexec|runas)(\s|$|[\"'`])/i;
+// Also with a Windows path in front and with .exe (C:\Windows\System32\runas.exe).
+const PRIVILEGE_RE = /(^|[\s;&|()\"'`])(?:[^\s;&|()\"'`]*[\\/])?(sudo|gsudo|doas|pkexec|runas)(?:\.exe)?(\s|$|[\"'`])/i;
 // Tools that take the word as text and can neither run it nor write it to a
 // file. A line made only of these asks about sudo: `which sudo`,
-// `grep -rn sudo docs/ | head`.
+// `grep -rn sudo docs/ | head`, `where sudo` in cmd.exe.
 const TEXT_TOOLS = new Set(["echo", "printf", "grep", "egrep", "fgrep", "rg", "which", "whereis", "type",
-  "cat", "head", "tail", "wc", "cut", "tr", "ls"]);
+  "cat", "head", "tail", "wc", "cut", "tr", "ls", "where", "findstr", "dir"]);
 // Discarding output or joining the two streams writes nothing.
 const HARMLESS_REDIRECT_RE = /\d?>\s*\/dev\/null(?![\w.\/-])|\d?>&\d(?![\w.\/-])/g;
 /** True when a command would run sudo, doas, pkexec or runas. Any line that is
@@ -253,6 +254,37 @@ export function escalatesPrivileges(command: string): boolean {
     const tool = head.replace(/^.*[\\/]/, "").toLowerCase();
     // ripgrep runs the program given to --pre or --hostname-bin.
     return TEXT_TOOLS.has(tool) && !(tool === "rg" && /(^|\s)--(?:pre|hostname-bin)(?:[=\s]|$)/.test(part));
+  });
+}
+
+/** True when a shell command names an absolute path outside the granted
+ * folders or steps up with "..". Like the checks above it compares text. */
+export function namesOutsidePath(command: string, roots: string[], platform: string = process.platform,
+    env: Record<string, string | undefined> = process.env): boolean {
+  if (platform !== "win32") {
+    const absPaths = command.match(/(?:^|[\s"'])(\/[A-Za-z0-9._~+\/-]+)/g)?.map(x => x.trim().replace(/^["']/, "")) ?? [];
+    const allowed = [...roots, "/usr", "/bin", "/sbin", "/dev/null"];
+    return absPaths.some(path => !allowed.some(root => path === root || path.startsWith(root + "/"))) ||
+      /(^|[\s"'])\.\.(?:\/|$|[\s"';&|])/.test(command);
+  }
+  // cmd.exe. A single /word is a switch (dir /b, findstr /s), so only these
+  // count as paths: C:\..., a bare drive, \\server\share, and \Windows\... or
+  // /Windows/... on the current drive. Program folders stand in for /usr.
+  const plain = (path: string) => path.replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
+  const allowed = [...roots, (env.SystemRoot || env.windir || "C:\\Windows") + "\\System32",
+    env.ProgramFiles || "C:\\Program Files", env["ProgramFiles(x86)"] || "C:\\Program Files (x86)"].map(plain);
+  const words: string[] = [];
+  // Quoted parts first, so that a path with spaces stays whole.
+  const rest = command.replace(/"([^"]*)"/g, (_, inner: string) => { words.push(inner); return " "; });
+  words.push(...rest.split(/[\s'<>|&;,()=]+/));
+  return words.some(word => {
+    if (/^\.\.(?:[\\/]|$)/.test(word)) return true;
+    if (/^[A-Za-z]:[\\/]/.test(word)) {
+      const path = plain(word);
+      return !allowed.some(root => path === root || path.startsWith(root + "\\"));
+    }
+    return /^[A-Za-z]:$/.test(word) || /^(?:\\\\|\/\/)[A-Za-z0-9._-]+[\\/][^\\/\s]/.test(word) ||
+      /^[\\/][A-Za-z0-9 ._$~()-]+[\\/][A-Za-z0-9._$~()-]/.test(word);
   });
 }
 

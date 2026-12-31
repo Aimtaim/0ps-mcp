@@ -4,7 +4,7 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runTool, isSecretPath } from "../src/tools.js";
-import { escalatesPrivileges, namesSecretFile } from "../src/guard.js";
+import { escalatesPrivileges, namesOutsidePath, namesSecretFile } from "../src/guard.js";
 
 test("security audit: secret path patterns cover dev vars", () => {
   assert.equal(isSecretPath("/x/.dev.vars"), true);
@@ -120,4 +120,43 @@ test("command screening: asking about sudo is allowed, running it stays blocked"
   assert.equal(done.status, "done");
   assert.equal(done.stdout.trim(), "sudo");
   await assert.rejects(runTool("execute_command", { command: 'echo "sudo id" | sh', cwd: root }, [root], ctx), /privilege/);
+});
+
+test("command screening: paths outside the granted folders, on POSIX and in cmd.exe", async () => {
+  const posix = (command: string) => namesOutsidePath(command, ["/home/kim/project"], "linux");
+  for (const command of [
+    "ls -la", "cat /home/kim/project/a.txt", "/usr/bin/git status", "grep x /home/kim/project/b 2>/dev/null",
+    "git log main..feature", "echo ...",
+  ]) assert.equal(posix(command), false, command);
+  for (const command of [
+    "cat /etc/hosts", "ls /home/kim", "cat /home/kim/projectx/a", "cd ..", "cd ../other", "cd .. && ls", "ls ..;pwd", 'cat "../x"',
+  ]) assert.equal(posix(command), true, command);
+
+  const env = { SystemRoot: "C:\\Windows", ProgramFiles: "C:\\Program Files" };
+  const windows = (command: string) => namesOutsidePath(command, ["C:\\Users\\Kim\\project"], "win32", env);
+  for (const command of [
+    // A single /word is a switch, not a path.
+    "dir /b", "dir /s /b *.txt", "findstr /s /i needle *.md", "type notes.txt", "echo done > NUL", "git log main..feature",
+    'findstr /r "\\.txt$" list.txt', "curl https://example.com/a/b", 'node -e "console.log(1/2)"',
+    // Inside the granted folder, in any spelling, and program folders.
+    "type C:\\Users\\Kim\\project\\a.txt", "type c:/users/kim/PROJECT/sub/a.txt",
+    '"C:\\Program Files\\Git\\bin\\git.exe" status', "C:\\Windows\\System32\\where.exe node",
+  ]) assert.equal(windows(command), false, command);
+  for (const command of [
+    "type C:\\Users\\Other\\notes.txt", "type C:\\Users\\Kim\\projectx\\a.txt", "dir C:\\", "dir D:",
+    'type "C:\\Users\\Other Folder\\a.txt"', "copy a.txt C:\\Temp\\a.txt", "set OUT=C:\\Temp\\x",
+    "type \\\\server\\share\\a.txt", "type \\Windows\\win.ini", "type /Windows/win.ini",
+    "cd ..", "cd ..\\other", "type ..\\x.txt",
+  ]) assert.equal(windows(command), true, command);
+
+  // The Windows forms of the other two checks.
+  for (const command of ["runas.exe /user:Administrator cmd", "C:\\Windows\\System32\\runas.exe /user:admin cmd", "gsudo choco install x", "sudo.exe id"])
+    assert.equal(escalatesPrivileges(command), true, command);
+  for (const command of ["where sudo", "findstr /s sudo *.md", "dir sudo*"]) assert.equal(escalatesPrivileges(command), false, command);
+  for (const command of ["type %USERPROFILE%\\.ssh\\config", "dir .aws\\"]) assert.equal(namesSecretFile(command), true, command);
+
+  const root = await mkdtemp(join(tmpdir(), "lb-sec-"));
+  const ctx = { deviceId: "dev1", name: "PC", permissionMode: "folder-bypass" as const, scopes: ["read", "write", "shell"] };
+  await assert.rejects(runTool("execute_command", { command: "cd .. && ls", cwd: root }, [root], ctx), /system path/);
+  await assert.rejects(runTool("execute_command", { command: "cat /etc/hostname", cwd: root }, [root], ctx), /system path/);
 });

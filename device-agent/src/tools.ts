@@ -30,7 +30,7 @@ import {
 export { AGENT_VERSION };
 import {
   canonicalFolder, err, escalatesPrivileges, globToRegExp, guardNewPath, guardPath, intersectAllowedDirs, isGlobPattern, rootsForHealth,
-  isSecretPath, matchNamePattern, namesSecretFile, redactSecrets, type GuardOptions,
+  isSecretPath, matchNamePattern, namesOutsidePath, namesSecretFile, redactSecrets, type GuardOptions,
 } from "./guard.js";
 import { clamp, extList, parseDate, sha256File, walkFiles, walkNotes } from "./fs-helpers.js";
 
@@ -1031,13 +1031,8 @@ async function phase3Tool(tool: string, args: Record<string, unknown>, dirs: str
     if (!guardOpts.secrets && namesSecretFile(command)) {
       throw err("FORBIDDEN", "secret file access blocked (needs system-bypass + system-secrets grant)");
     }
-    if (!scopes.includes("system-shell")) {
-      const absPaths = command.match(/(?:^|[\s"'])(\/[A-Za-z0-9._~+\/-]+)/g)?.map(x => x.trim().replace(/^["']/, "")) ?? [];
-      const allowedRoots = [...dirs.map(d => resolve(d)), "/usr", "/bin", "/sbin", "/dev/null"];
-      const outside = absPaths.find(path => !allowedRoots.some(root => path === root || path.startsWith(root + "/")));
-      if (outside || /(^|[\s"'])\.\.(?:\/|$)/.test(command)) {
-        throw err("FORBIDDEN", "system path in command requires system-shell grant");
-      }
+    if (!scopes.includes("system-shell") && namesOutsidePath(command, dirs.map(d => resolve(d)))) {
+      throw err("FORBIDDEN", "system path in command requires system-shell grant");
     }
     const cwd = await gp( String(args.cwd ?? dirs[0] ?? ""));
     const timeoutMs = Math.min(120_000, Math.max(1_000, Number(args.timeoutMs ?? 30_000) || 30_000));
