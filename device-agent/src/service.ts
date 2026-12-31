@@ -343,10 +343,12 @@ export async function serviceStatus(
         const enabled = await probe("is-enabled");
         if (active === "active" || enabled === "enabled") {
           found = `${(de ? "Dienst:" : "Service:").padEnd(13)}${unit} (${active || "inactive"}, ${enabled || "disabled"})`;
+          // systemd keeps what the agent prints. launchd and the Windows task keep nothing.
+          lines.push(found, `${(de ? "Protokoll:" : "Log:").padEnd(13)}journalctl --user -u ${unit} -e`);
           break;
         }
       }
-      lines.push(found ?? `${(de ? "Dienst:" : "Service:").padEnd(13)}${de ? "nicht aktiv" : "not active"} (${SYSTEMD_UNIT_CANDIDATES.join(", ")})`);
+      if (!found) lines.push(`${(de ? "Dienst:" : "Service:").padEnd(13)}${de ? "nicht aktiv" : "not active"} (${SYSTEMD_UNIT_CANDIDATES.join(", ")})`);
     } else if (platform === "darwin") {
       const uid = typeof process.getuid === "function" ? process.getuid() : 501;
       const { stdout } = await runner("launchctl", ["print", `gui/${uid}/${LAUNCHD_LABEL}`]);
@@ -361,6 +363,24 @@ export async function serviceStatus(
     lines.push(de ? "Dienststatus: nicht aktiv oder Plattform-Tool nicht verfügbar." : "Service status: not active or platform tool unavailable.");
   }
   return lines;
+}
+
+// A background start (systemd, launchd) gets a bare search path, not the one
+// of the user's shell. The commands the agent runs for a chat and the document
+// tools would not be found there: node and npm, Homebrew, ~/.local/bin. The
+// agent completes its own search path when it starts, so the autostart entry
+// can stay byte for byte what earlier versions wrote and check.
+export function completedPath(current: string | undefined, nodePath: string, home: string, os: string,
+    exists: (dir: string) => boolean): string | undefined {
+  if (os !== "linux" && os !== "darwin") return current;
+  const entries = (current ?? "").split(":").filter(Boolean), nodeDir = dirname(nodePath);
+  // The agent's own Node.js first, so that node, npm and npx are the same version.
+  const out = entries.includes(nodeDir) ? entries : [nodeDir, ...entries];
+  const usual = os === "darwin"
+    ? ["/opt/homebrew/bin", "/opt/homebrew/sbin", "/usr/local/bin", join(home, ".local", "bin"), join(home, "bin"), "/opt/local/bin"]
+    : [join(home, ".local", "bin"), join(home, "bin"), "/usr/local/bin", "/snap/bin"];
+  for (const dir of [...usual, "/usr/bin", "/bin", "/usr/sbin", "/sbin"]) if (!out.includes(dir) && exists(dir)) out.push(dir);
+  return out.join(":");
 }
 
 // Autostart keeps the exact Node.js path of the day it was set up. A version

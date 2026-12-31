@@ -44,7 +44,7 @@ import {
 } from "./login.js";
 import { desktopStartupConsent, startupHandler, startupQuestion } from "./startup-handler.js";
 import { failureText, runningAdvice } from "./guidance.js";
-import { runningSystemdUnit, installService, lingerEnabled, serviceStatus, startupNotes, uninstallService, windowsInstallIssue, windowsInstallHint } from "./service.js";
+import { completedPath, runningSystemdUnit, installService, lingerEnabled, serviceStatus, startupNotes, uninstallService, windowsInstallIssue, windowsInstallHint } from "./service.js";
 import { doctorReport, doctorExitCode, probeGateway, runDoctor, serviceHealth } from "./doctor.js";
 import {
   alreadyRunningText, compareVersions, connectionCheckLines, fetchLatestVersion, localStatus, updateAction, updateNotice,
@@ -612,6 +612,9 @@ async function connect(gateway: string, cfg: Config, configPath: string,
   }): Promise<void> {
   const entry = previousEntry ?? fileURLToPath(import.meta.url);
   if (!isInteractive()) console.error("[0ps] " + AGENT_VERSION);
+  // Started in the background, the agent has a bare search path. See completedPath.
+  const searchPath = completedPath(process.env.PATH, process.execPath, homedir(), platform(), existsSync);
+  if (searchPath !== undefined) process.env.PATH = searchPath;
   // Doppelstart-Schutz: Zwei Agenten für dasselbe Gerät werfen sich
   // gegenseitig aus der Gateway-Verbindung (Schleife ohne Grund).
   const lockPath = join(dirname(configPath), "agent.lock");

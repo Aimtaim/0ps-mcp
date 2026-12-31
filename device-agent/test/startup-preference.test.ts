@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { access, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { installService, launchdPlist, lingerEnabled, serviceFilePath, startupNotes, systemdUnit, versionedNodePath, windowsInstallHint, windowsInstallIssue, windowsTaskScript, WINDOWS_TASK_MATCH, WINDOWS_TASK_SETTINGS } from "../src/service.js";
+import { completedPath, installService, launchdPlist, lingerEnabled, serviceFilePath, serviceStatus, startupNotes, systemdUnit, versionedNodePath, windowsInstallHint, windowsInstallIssue, windowsTaskScript, WINDOWS_TASK_MATCH, WINDOWS_TASK_SETTINGS } from "../src/service.js";
 import { startupPreference } from "../src/startup-preference.js";
 
 const yes = async () => true;
@@ -362,4 +362,28 @@ test("autostart notes name a version-pinned Node.js and a Linux session without 
   assert.equal(await lingerEnabled("kim", "darwin", answer("no")), undefined);
   assert.equal(await lingerEnabled("kim; rm -rf", "linux", answer("no")), undefined);
   assert.deepEqual(calls, []);
+});
+
+test("a background start gets the folders of a normal shell, and the status names the log", async () => {
+  const present = (dirs: string[]) => (dir: string) => dirs.includes(dir);
+  const nvm = "/home/kim/.nvm/versions/node/v22.19.0/bin";
+  // systemd: the bare path gains the agent's own Node.js in front and the usual folders that exist.
+  assert.equal(completedPath("/usr/bin:/bin", nvm + "/node", "/home/kim", "linux",
+    present(["/home/kim/.local/bin", "/usr/local/bin", "/snap/bin", "/usr/bin", "/bin", "/usr/sbin"])),
+    nvm + ":/usr/bin:/bin:/home/kim/.local/bin:/usr/local/bin:/snap/bin:/usr/sbin");
+  // launchd: Homebrew is found, also without any path at all.
+  assert.equal(completedPath(undefined, "/opt/homebrew/bin/node", "/Users/kim", "darwin",
+    present(["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"])), "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin");
+  // A complete path from a terminal keeps its order, and nothing is added twice.
+  const shell = nvm + ":/home/kim/.local/bin:/usr/local/bin:/usr/bin:/bin";
+  assert.equal(completedPath(shell, nvm + "/node", "/home/kim", "linux", present(shell.split(":"))), shell);
+  // Windows tasks get the user's own environment.
+  assert.equal(completedPath("C:\\Windows", "C:\\node\\node.exe", "C:\\Users\\Kim", "win32", () => true), "C:\\Windows");
+  assert.equal(completedPath(undefined, "C:\\node\\node.exe", "C:\\Users\\Kim", "win32", () => true), undefined);
+
+  const runner = async (_cmd: string, args: string[]) => ({ stdout: args[1] === "is-active" ? "active\n" : "enabled\n" });
+  const lines = await serviceStatus("linux", "/home/kim", {}, runner, "en");
+  assert.ok(lines.includes("Log:         journalctl --user -u localbridge.service -e"), lines.join(" | "));
+  const stopped = await serviceStatus("linux", "/home/kim", {}, async () => ({ stdout: "" }), "en");
+  assert.equal(stopped.some(line => line.includes("journalctl")), false);
 });
