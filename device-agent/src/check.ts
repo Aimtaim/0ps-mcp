@@ -2,7 +2,7 @@
 // Kein Auto-Update, offline still (null statt Fehler).
 import { AGENT_VERSION } from "./permissions.js";
 import { UPDATE_COMMAND, type CliLang } from "./cli.js";
-import { gatewayMessage, type GatewayIssue } from "./doctor.js";
+import { certificateAdvice, gatewayMessage, type GatewayIssue } from "./doctor.js";
 import { nextStep, paintOk, statusBadge, statusLine, styledTerminal, terminalText, TERM_WIDTH, wrapText, type ColorOpts } from "./format.js";
 
 export const NPM_LATEST_URL = "https://registry.npmjs.org/@0ps%2Fmcp/latest";
@@ -76,6 +76,8 @@ export interface CheckInput {
   updateLine?: string | null;
   canUpdate?: boolean;
   localCommand?: boolean;
+  /** The gateway is reached through the proxy from the environment. The lines name no host. */
+  proxy?: boolean;
 }
 
 /** Local state only. A PID says nothing about the live gateway connection. */
@@ -111,9 +113,10 @@ export function connectionCheckLines(input: CheckInput, lang: CliLang, opts: Col
   if (input.loginIssue === "storage") {
     row("!", "Gateway", de ? "Speicher vorübergehend nicht verfügbar" : "storage temporarily unavailable");
   } else if (input.gatewayOk) {
-    row("ok", "Gateway", (de ? "erreichbar" : "reachable") + " · " + input.gateway);
+    row("ok", "Gateway", (de ? "erreichbar" : "reachable") + (input.proxy ? (de ? " über den Proxy" : " through the proxy") : "") + " · " + input.gateway);
   } else {
-    row("!", "Gateway", input.gateway + " " + gatewayMessage(input.gatewayIssue ?? "network", lang));
+    row("!", "Gateway", input.gateway + " " + gatewayMessage(input.gatewayIssue ?? "network", lang)
+      + (input.proxy ? (de ? " (über den Proxy)" : " (through the proxy)") : ""));
   }
   if (input.loginIssue === "unsupported") {
     row("!", "Login", de ? "Dieses Gateway unterstützt keine Terminal-Anmeldung" : "Terminal sign-in unavailable on this gateway");
@@ -155,8 +158,12 @@ export function connectionCheckLines(input: CheckInput, lang: CliLang, opts: Col
     next(de ? "Prüfe die gespeicherte Gateway-Adresse." : "Check the saved gateway address.", run + " status");
   } else if (input.gatewayIssue === "busy") {
     next(de ? "Warte kurz und prüfe erneut." : "Wait a moment and retry.", run + " check");
+  } else if (input.gatewayIssue === "certificate") {
+    next(certificateAdvice(lang), run + " check");
   } else if (!input.gatewayOk) {
-    next(de ? "Prüfe Netzwerk und Gateway-Adresse. Teste danach erneut." : "Check your network and gateway address, then retry.", run + " check");
+    next(input.proxy ? (de ? "Prüfe die Proxy-Adresse in HTTPS_PROXY und die Gateway-Adresse. Teste danach erneut."
+                           : "Check the proxy address in HTTPS_PROXY and the gateway address, then retry.")
+      : de ? "Prüfe Netzwerk und Gateway-Adresse. Teste danach erneut." : "Check your network and gateway address, then retry.", run + " check");
   } else if (input.loginIssue === "unsupported") {
     if (input.paired || input.runningPid)
       next(de ? "Prüfe die Gateway-Adresse im lokalen Profil." : "Check the gateway address in your local profile.", run + " status");

@@ -3,6 +3,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { connect as netConnect, type Socket } from "node:net";
 import { connect as tlsConnect } from "node:tls";
+import { openTunnel, proxyFor } from "./proxy.js";
 
 export function acceptKey(key: string): string {
   return createHash("sha1").update(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest("base64");
@@ -120,21 +121,35 @@ export function nextBackoffMs(currentMs: number): number {
   return Math.min(30_000, Math.max(1_000, (currentMs || 1_000) * 2));
 }
 
+type WsOptions = { signal?: AbortSignal; maxFrameBytes?: number; env?: Record<string, string | undefined> };
+
+/** Connects directly, or through the proxy that the environment names for this address. */
 export function wsConnect(urlStr: string, onText: (t: string) => void, onClose: () => void,
-    options: { signal?: AbortSignal; maxFrameBytes?: number } = {}): Promise<{ send(m: unknown): void; close(): void }> {
+    options: WsOptions = {}): Promise<{ send(m: unknown): void; close(): void }> {
+  const proxy = proxyFor(new URL(urlStr), options.env);
+  if (!proxy) return wsOpen(urlStr, onText, onClose, options);
+  const ep = wsEndpoint(urlStr);
+  return openTunnel(proxy, ep.hostname, ep.port, options.signal).then(tunnel => wsOpen(urlStr, onText, onClose, options, tunnel));
+}
+
+function wsOpen(urlStr: string, onText: (t: string) => void, onClose: () => void,
+    options: WsOptions, tunnel?: Socket): Promise<{ send(m: unknown): void; close(): void }> {
   return new Promise((resolveP, rejectP) => {
-    if (options.signal?.aborted) return rejectP(new Error("Cancelled"));
+    if (options.signal?.aborted) { tunnel?.destroy(); return rejectP(new Error("Cancelled")); }
     const ep = wsEndpoint(urlStr);
     const url = new URL(urlStr);
     const key = randomBytes(16).toString("base64");
     const socket: Socket = ep.secure
-      ? tlsConnect({ host: ep.hostname, port: ep.port, servername: ep.hostname })
-      : netConnect(ep.port, ep.hostname);
+      ? tlsConnect(tunnel ? { socket: tunnel, servername: ep.hostname } : { host: ep.hostname, port: ep.port, servername: ep.hostname })
+      : tunnel ?? netConnect(ep.port, ep.hostname);
     const cancel = () => socket.destroy();
     options.signal?.addEventListener("abort", cancel, { once:true });
-    socket.once(ep.secure ? "secureConnect" : "connect", () => {
+    const upgrade = () => {
       socket.write(`GET ${ep.path} HTTP/1.1\r\nHost: ${url.host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: ${key}\r\nSec-WebSocket-Version: 13\r\n\r\n`);
-    });
+    };
+    // A plain tunnel is already connected. It arrives paused and flows once the listeners below are in place.
+    if (tunnel && !ep.secure) { upgrade(); tunnel.resume(); }
+    else socket.once(ep.secure ? "secureConnect" : "connect", upgrade);
     let handshook = false;
     let closed = false;
     const fireClose = () => { if (!closed) { closed = true; onClose(); } };

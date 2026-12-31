@@ -11,17 +11,27 @@ export type DoctorCheck = {
 };
 type HealthFetch = (url: string, init: RequestInit) => Promise<Pick<Response, "ok" | "json"> & {status?: number}>;
 
-export type GatewayIssue = "network" | "timeout" | "dns" | "invalid" | "busy";
+export type GatewayIssue = "network" | "timeout" | "dns" | "certificate" | "invalid" | "busy";
 const messages: Record<GatewayIssue, [string,string]> = {
   network: ["nicht erreichbar", "not reachable"],
   timeout: ["keine Antwort in 5 Sekunden", "no response within 5 seconds"],
   dns: ["Adresse nicht auflösbar", "cannot resolve hostname"],
+  certificate: ["Zertifikat nicht vertrauenswürdig", "certificate not trusted"],
   invalid: ["keine gültige Antwort auf /health", "invalid /health response"],
   busy: ["vorübergehend nicht verfügbar", "temporarily unavailable"],
 };
 export function gatewayMessage(issue: GatewayIssue, lang: CliLang) {
   return messages[issue][lang === "de" ? 0 : 1];
 }
+/** What helps when the certificate is refused: a network that opens HTTPS traffic, or a wrong clock. */
+export function certificateAdvice(lang: CliLang) {
+  return lang === "de"
+    ? "Untersucht dein Netz den HTTPS-Verkehr, verweise mit NODE_EXTRA_CA_CERTS auf das Zertifikat deiner Organisation. Prüfe sonst Datum und Uhrzeit."
+    : "If your network inspects HTTPS traffic, point NODE_EXTRA_CA_CERTS to your organisation's certificate. Otherwise check the date and time.";
+}
+export const certificateCodes = new Set(["DEPTH_ZERO_SELF_SIGNED_CERT", "SELF_SIGNED_CERT_IN_CHAIN", "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
+  "UNABLE_TO_GET_ISSUER_CERT", "UNABLE_TO_GET_ISSUER_CERT_LOCALLY", "CERT_HAS_EXPIRED", "CERT_NOT_YET_VALID", "CERT_UNTRUSTED",
+  "ERR_TLS_CERT_ALTNAME_INVALID"]);
 
 export interface DoctorInput {
   lang?: CliLang;
@@ -33,6 +43,8 @@ export interface DoctorInput {
   accessibleDirectories: number;
   rawConfigured: boolean;
   serviceStatus: "active" | "registered" | "unknown";
+  /** The gateway is reached through the proxy from the environment. The report names no host. */
+  proxy?: boolean;
 }
 
 // An HTML page or redirect does not prove that this is the configured API.
@@ -55,6 +67,7 @@ export async function probeGateway(gateway: string, fetchHealth: HealthFetch = f
     const code = (err?.cause as NodeJS.ErrnoException)?.code ?? err?.code;
     if (err?.name === "TimeoutError" || code === "ETIMEDOUT" || code === "UND_ERR_CONNECT_TIMEOUT") return "timeout";
     if (code === "ENOTFOUND" || code === "EAI_AGAIN") return "dns";
+    if (certificateCodes.has(String(code))) return "certificate";
     return "network";
   }
 }
@@ -92,8 +105,12 @@ export async function runDoctor(input: DoctorInput, fetchHealth: HealthFetch = f
     },
     {
       label: de ? "Gateway" : "Gateway health", status: issue ? "fail" : "ok",
-      detail: issue ? gatewayMessage(issue, input.lang ?? "en") : (de ? "Erreichbar" : "Health endpoint responds"),
+      detail: (issue ? gatewayMessage(issue, input.lang ?? "en") : (de ? "Erreichbar" : "Health endpoint responds"))
+        + (input.proxy ? (de ? " (über den Proxy)" : " (through the proxy)") : ""),
       next: issue === "busy" ? { text: de ? "Warte kurz und prüfe erneut." : "Wait a moment and retry.", command: "npx @0ps/mcp check" }
+          : issue === "certificate" ? { text: certificateAdvice(input.lang ?? "en"), command: "npx @0ps/mcp check" }
+          : input.proxy ? { text: de ? "Prüfe die Proxy-Adresse in HTTPS_PROXY und die angezeigte Gateway-Adresse."
+                                     : "Check the proxy address in HTTPS_PROXY and the configured gateway address.", command: status }
           : { text: de ? "Prüfe die Netzwerkverbindung und die angezeigte Gateway-Adresse."
                        : "Check your connection and the configured gateway address.", command: status },
     },
