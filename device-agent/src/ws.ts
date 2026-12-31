@@ -27,11 +27,19 @@ export function encodeFrame(text: string, mask = false): Buffer {
 export class FrameParser {
   constructor(private maxFrameBytes = Infinity) {}
   buf = Buffer.alloc(0);
+  // A message may arrive in several frames (RFC 6455, 5.4): a first frame
+  // without FIN, then continuation frames. A proxy between gateway and device
+  // is allowed to split a message this way. Collect the pieces and hand out
+  // the complete message under the opcode of its first frame.
+  private parts: Buffer[] | null = null;
+  private partsOpcode = 0;
+  private partsBytes = 0;
   push(chunk: Buffer): { opcode: number; payload: Buffer }[] {
     this.buf = Buffer.concat([this.buf, chunk]);
     const out: { opcode: number; payload: Buffer }[] = [];
     for (;;) {
       if (this.buf.length < 2) break;
+      const fin = (this.buf[0] & 0x80) !== 0;
       const opcode = this.buf[0] & 0x0f;
       const masked = (this.buf[1] & 0x80) !== 0;
       let len = this.buf[1] & 0x7f, off = 2;
@@ -42,8 +50,28 @@ export class FrameParser {
       if (this.buf.length < off + len) break;
       let payload = this.buf.subarray(off, off + len);
       if (masked) { const k = this.buf.subarray(keyOff, keyOff + 4); payload = Buffer.from(payload.map((b, i) => b ^ k[i % 4])); }
-      out.push({ opcode, payload: Buffer.from(payload) });
+      const data = Buffer.from(payload);
       this.buf = this.buf.subarray(off + len);
+      // Control frames (close, ping, pong) are never split and may arrive
+      // between the pieces of a message.
+      if (opcode >= 8) { out.push({ opcode, payload: data }); continue; }
+      if (opcode === 0) {
+        if (!this.parts) throw new Error("Unexpected continuation frame");
+        this.parts.push(data);
+        this.partsBytes += data.length;
+      } else {
+        if (this.parts) throw new Error("Unfinished fragmented message");
+        if (fin) { out.push({ opcode, payload: data }); continue; }
+        this.parts = [data];
+        this.partsOpcode = opcode;
+        this.partsBytes = data.length;
+      }
+      // The limit applies to the whole message, not to each piece.
+      if (this.partsBytes > this.maxFrameBytes) throw new Error("Frame too large");
+      if (fin) {
+        out.push({ opcode: this.partsOpcode, payload: Buffer.concat(this.parts) });
+        this.parts = null;
+      }
     }
     return out;
   }
@@ -52,7 +80,10 @@ export class FrameParser {
 export function attachWs(socket: Socket, onText: (t: string) => void, onClose: () => void) {
   const parser = new FrameParser();
   socket.on("data", (chunk: Buffer) => {
-    for (const f of parser.push(chunk)) {
+    let frames: ReturnType<FrameParser["push"]>;
+    // A malformed sequence ends the connection. The close event reports it.
+    try { frames = parser.push(chunk); } catch { socket.destroy(); return; }
+    for (const f of frames) {
       if (f.opcode === 1) onText(f.payload.toString());
       else if (f.opcode === 9) socket.write(Buffer.from([0x8a, 0])); // pong (wie bisher)
       else if (f.opcode === 8) { socket.end(); onClose(); }
