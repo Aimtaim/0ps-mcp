@@ -8,7 +8,7 @@ import { open as openSkillFile } from "node:fs/promises";
 import { isChangeTool, previewProposal, runChange } from "./file-changes.js";
 import { isPrivateStorage } from "./guard.js";
 import { mkdir, readdir, readFile, stat } from "node:fs/promises";
-import { constants, type BigIntStats } from "node:fs";
+import { constants, existsSync, type BigIntStats } from "node:fs";
 import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
 import { createHash } from "node:crypto";
 import { BUNDLE_TOOLS } from "./read-bundle-input.js";
@@ -22,6 +22,7 @@ import { DOC_EXT, extractText, parserStatus } from "./documents.js";
 import { buildOverview, classifyDocument, type CategoryRule, type OverviewFile } from "./classify.js";
 import { AGENT_VERSION, DEFAULT_PERMISSION_RULES, effectivePermissions, normalizePermissionRules, type PermissionMode, type PermissionRules } from "./permissions.js";
 import { generateLocalPlan } from "./ollama-agent.js";
+import { verlaufConfigDir } from "./verlauf-crypto.js";
 import {
   advanceAgentBlob, cancelAgentBlob, cancelPlanBlob, encryptAgent,
   encryptPlan, runPlanBlob, type PlanRunContext,
@@ -37,6 +38,21 @@ export {
   globToRegExp, guardNewPath, guardPath, isGlobPattern, isSecretPath,
   matchNamePattern, redactSecrets, type GuardOptions,
 };
+
+// Skill playbooks are optional. OPS_SKILLS_DIR names their folder, with
+// manifest.json inside. VOID_SKILL_PLAYBOOK_DIR is the earlier name of the
+// same setting. Without either, "skills" in the agent's own folder is used
+// (~/.config/localbridge on every platform, or LOCALBRIDGE_CONFIG_DIR), then
+// the folder of the first installation, each only if it holds a manifest.
+// The usual folder permissions still apply.
+function skillRoot(): string | undefined {
+  const configured = process.env.OPS_SKILLS_DIR || process.env.VOID_SKILL_PLAYBOOK_DIR;
+  if (configured) return resolve(configured);
+  return [
+    join(verlaufConfigDir(), "skills"),
+    join(skillHome(), "teamwork_projects", "ai-node", "docs", "skill-playbooks"),
+  ].find(dir => existsSync(join(dir, "manifest.json")));
+}
 
 // Build a trusted namespace from the authenticated device and grant, never
 // from arbitrary client fields. Session-less MCP keeps the account boundary.
@@ -146,7 +162,8 @@ async function runToolInner(tool: string, args: Record<string, unknown>, allowed
   const gn = (path: string) => guardNewPath(dirs, path, guardOpts);
 
   if (tool === "list_skills" || tool === "get_skill" || tool === "search_skills") {
-    const root = resolve(process.env.VOID_SKILL_PLAYBOOK_DIR || join(skillHome(), "teamwork_projects", "ai-node", "docs", "skill-playbooks"));
+    const root = skillRoot();
+    if (!root) throw err("NOT_CONFIGURED", "No skill playbooks are set up on this device. Set OPS_SKILLS_DIR to their folder.");
     const safeRead = async (name: string) => {
       const requested = join(root, name);
       const p = await guardPath(dirs, requested, { system: guardOpts.system, secrets: false });
