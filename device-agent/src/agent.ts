@@ -9,7 +9,7 @@
 import { spawn } from "node:child_process";
 import { constants, existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { access, chmod, cp, mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
-import { homedir, hostname, platform } from "node:os";
+import { homedir, hostname, platform, userInfo } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { Writable } from "node:stream";
@@ -44,7 +44,7 @@ import {
 } from "./login.js";
 import { desktopStartupConsent, startupHandler, startupQuestion } from "./startup-handler.js";
 import { failureText, runningAdvice } from "./guidance.js";
-import { runningSystemdUnit, installService, serviceStatus, uninstallService, windowsInstallIssue, windowsInstallHint } from "./service.js";
+import { runningSystemdUnit, installService, lingerEnabled, serviceStatus, startupNotes, uninstallService, windowsInstallIssue, windowsInstallHint } from "./service.js";
 import { doctorReport, doctorExitCode, probeGateway, runDoctor, serviceHealth } from "./doctor.js";
 import {
   alreadyRunningText, compareVersions, connectionCheckLines, fetchLatestVersion, localStatus, updateAction, updateNotice,
@@ -2350,6 +2350,11 @@ async function main(argv: string[], menuLang?: LangCode): Promise<number> {
       console.error(okBlock(tr("Autostart configured.", "Autostart eingerichtet."),
         tr("Check the connection", "Verbindung prüfen") + "\nnpx @0ps/mcp check", lang));
       if (!opts.config) console.error(tr("Optional local command", "Optionaler lokaler Befehl") + "\nnpx @0ps/mcp setup");
+      // The entry works today. Say what it depends on later.
+      let user = "";
+      try { user = userInfo().username; } catch { /* no account database entry */ }
+      for (const note of startupNotes({ platform: platform(), nodePath: installSpec.nodePath, linger: await lingerEnabled(user) }, lang === "de" ? "de" : "en"))
+        console.error("\n" + note);
     } else {
       const hint = platform() === "linux" ? tr("Check your systemd user service.", "Prüfe deinen systemd-Benutzerdienst.") :
         platform() === "darwin" ? tr("Check your launchd job.", "Prüfe deinen launchd-Dienst.") :
