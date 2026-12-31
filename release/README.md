@@ -10,7 +10,7 @@ python3 -m unittest discover -s release
 npm run release:check --prefix device-agent
 ~~~
 
-The last command copies exactly 89 compiled modules, the manifest, the npm README and the license into an empty temporary directory. It checks for unexpected files, personal addresses, local user paths and common secret formats. It also rebuilds the source in a separate directory and compares all file contents and the pinned SHA-512 digest. Review the changes yourself as well. Pattern matching can miss sensitive data.
+The last command copies exactly 91 compiled modules, the manifest, the npm README and the license into an empty temporary directory. It checks for unexpected files, personal addresses, local user paths and common secret formats. It also rebuilds the source in a separate directory and compares all file contents and the pinned SHA-512 digest. Review the changes yourself as well. Pattern matching can miss sensitive data.
 
 ## What the local test proves
 

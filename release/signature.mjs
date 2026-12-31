@@ -6,4 +6,4 @@ import {AGENT_VERSION} from '../device-agent/dist/permissions.js'
 const metadata = JSON.parse(readFileSync(0, 'utf8'))
 const integrity = signedIntegrity(metadata, AGENT_VERSION)
 const modules = releaseFiles(readFileSync(process.argv[2]), integrity, AGENT_VERSION)
-if (modules.size !== 89) throw Error('Incorrect module count')
+if (modules.size !== 91) throw Error('Incorrect module count')

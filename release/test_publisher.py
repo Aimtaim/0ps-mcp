@@ -108,7 +108,7 @@ class FileTests(unittest.TestCase):
             src = Path(temp)
             (src / "src").mkdir()
             (src / "dist").mkdir()
-            for n in range(89):
+            for n in range(91):
                 (src / "src" / f"a{n}.ts").touch()
                 (src / "dist" / f"a{n}.js").touch()
             for item in check.verify.META:

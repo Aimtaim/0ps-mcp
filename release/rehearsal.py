@@ -20,7 +20,7 @@ from urllib.parse import unquote
 
 
 NAME = "@0ps/mcp"
-FILE_COUNT = 92
+FILE_COUNT = 94
 HOST = "127.0.0.1"
 FORBIDDEN = {
     "_npmuser", "npmuser", "maintainers", "maintainer", "contributors", "contributor",
