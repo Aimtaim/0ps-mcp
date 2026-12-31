@@ -1,17 +1,19 @@
 // Lokale Dokumenten-Textextraktion. Inhalte bleiben auf dem Gerät;
 // zurückgegeben werden nur begrenzte Ausschnitte/Treffer (siehe tools.ts).
-// Keine neue Dependency: PDF via pdftotext (falls vorhanden), Office/OpenDocument
-// via Zip/XML-Parser auf node:zlib, OCR via tesseract (falls vorhanden).
+// Keine neue Dependency: PDF via pdftotext (falls vorhanden), sonst über den
+// eingebauten Leser in pdf-text.ts, Office/OpenDocument via Zip/XML-Parser auf
+// node:zlib, OCR via tesseract (falls vorhanden).
 import { execFile } from "node:child_process";
 import { accessSync, constants } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { extname, join } from "node:path";
 import { inflateRawSync } from "node:zlib";
+import { readPdfText } from "./pdf-text.js";
 
 export interface ExtractResult {
   text: string;
-  method: string; // text|pdftotext|docx|xlsx|odt|ocr|none
+  method: string; // text|pdftotext|pdf-builtin|docx|xlsx|odt|ocr|none
   status: "ok" | "empty" | "parser_unavailable" | "ocr_unavailable" | "unsupported" | "error";
   detail?: string;
 }
@@ -55,7 +57,8 @@ export async function parserStatus(deadline?: number): Promise<Record<string, bo
   const [pdftotext, pdftoppm, tesseract] = await Promise.all([
     toolAvailable("pdftotext", deadline), toolAvailable("pdftoppm", deadline), toolAvailable("tesseract", deadline),
   ]);
-  return { pdftotext, pdftoppm, tesseract, officeZipXml: true };
+  // pdfBuiltin: PDF text is readable without pdftotext. Scans still need the other two.
+  return { pdftotext, pdftoppm, tesseract, officeZipXml: true, pdfBuiltin: true };
 }
 
 // --- Minimaler Zip-Leser (Stored + Deflate), nur für Office/OpenDocument ---
@@ -130,17 +133,36 @@ async function ocrImage(path: string, deadline?: number): Promise<ExtractResult>
   }
 }
 
+// The built-in reader holds the whole file in memory.
+const BUILTIN_PDF_MAX = 64 * 1024 * 1024;
+
 async function extractPdf(path: string, deadline?: number): Promise<ExtractResult> {
   // Starting the extractor is also the availability check. A separate
   // --version process on every miss would double the number of launches.
-  let text = "";
+  let text = "", method = "pdftotext", note: string | undefined;
   try { text = (await run("pdftotext", ["-layout", path, "-"], undefined, deadline)).trim(); }
   catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT")
-      return { text: "", method: "none", status: "parser_unavailable", detail: "pdftotext not installed on device" };
-    return { text: "", method: "pdftotext", status: "error", detail: String((e as Error).message).slice(0, 200) };
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT")
+      return { text: "", method: "pdftotext", status: "error", detail: String((e as Error).message).slice(0, 200) };
+    // No pdftotext on this device (usual on Windows and macOS): read the text here.
+    method = "pdf-builtin";
+    try {
+      if ((await stat(path)).size > BUILTIN_PDF_MAX)
+        return { text: "", method: "none", status: "parser_unavailable", detail: "PDF is too large for the built-in reader, and pdftotext is not installed on device" };
+      // The same minute that an external parser gets.
+      const read = await readPdfText(await readFile(path), Math.min(deadline ?? Infinity, Date.now() + 60_000));
+      text = read.text.trim();
+      if (read.unmapped) note = `${read.unmapped} characters of fonts without Unicode information are left out (pdftotext is not installed on device)`;
+      if (text.replace(/\s/g, "").length < 20 && read.unmapped >= 20)
+        return { text: "", method: "none", status: "parser_unavailable", detail: "the fonts of this PDF carry no Unicode information; reading it needs pdftotext, which is not installed on device" };
+    } catch (inner) {
+      const reason = String((inner as Error).message).slice(0, 160);
+      // A password or a timeout is final. Anything else pdftotext may still read.
+      if ((inner as { code?: string }).code === "TIMEOUT" || /password/.test(reason)) return { text: "", method, status: "error", detail: reason };
+      return { text: "", method: "none", status: "parser_unavailable", detail: `built-in PDF reader: ${reason}; pdftotext is not installed on device` };
+    }
   }
-  if (text.replace(/\s/g, "").length >= 20) return { text, method: "pdftotext", status: "ok" };
+  if (text.replace(/\s/g, "").length >= 20) return { text, method, status: "ok", ...(note ? { detail: note } : {}) };
   // Vermutlich Scan: OCR nur wenn tesseract + pdftoppm vorhanden, sonst ehrlicher Status.
   if ((await toolAvailable("tesseract", deadline)) && (await toolAvailable("pdftoppm", deadline))) {
     const { mkdtemp, readdir, rm } = await import("node:fs/promises");
@@ -158,7 +180,9 @@ async function extractPdf(path: string, deadline?: number): Promise<ExtractResul
       return { text: "", method: "ocr", status: "error", detail: String((e as Error).message).slice(0, 200) };
     } finally { await rm(dir, { recursive: true, force: true }).catch(() => {}); }
   }
-  return { text, method: "pdftotext", status: "ocr_unavailable", detail: "PDF has no embedded text (scan?) and tesseract is not installed" };
+  return { text, method, status: "ocr_unavailable", detail: method === "pdftotext"
+    ? "PDF has no embedded text (scan?) and tesseract is not installed"
+    : "PDF has no embedded text (scan?); OCR needs pdftoppm and tesseract on the device" };
 }
 
 export async function extractText(path: string, deadline?: number): Promise<ExtractResult> {

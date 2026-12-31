@@ -69,10 +69,10 @@ test("extraction pdf/docx/odt/text and ocr status honest", async () => {
   const root = await fixtureDir();
   const pdf = await extractText(join(root, "invoice-sample-2026-11.pdf"));
   const parsers = await parserStatus();
-  if (parsers.pdftotext) {
-    assert.equal(pdf.status, "ok");
-    assert.match(pdf.text, /Invoice/);
-  } else assert.equal(pdf.status, "parser_unavailable");
+  // With pdftotext or, on a device without it, through the built-in reader.
+  assert.equal(pdf.status, "ok");
+  assert.match(pdf.text, /Invoice/);
+  assert.equal(pdf.method, parsers.pdftotext ? "pdftotext" : "pdf-builtin");
   assert.match((await extractText(join(root, "contract-example.docx"))).text, /Contract/);
   assert.match((await extractText(join(root, "report-november.odt"))).text, /Report/);
   const img = await extractText(join(root, "scan.png"));
