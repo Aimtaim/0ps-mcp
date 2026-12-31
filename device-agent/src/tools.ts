@@ -28,8 +28,8 @@ import {
 } from "./plan-runner.js";
 export { AGENT_VERSION };
 import {
-  canonicalFolder, err, globToRegExp, guardNewPath, guardPath, intersectAllowedDirs, isGlobPattern, rootsForHealth,
-  isSecretPath, matchNamePattern, redactSecrets, type GuardOptions,
+  canonicalFolder, err, escalatesPrivileges, globToRegExp, guardNewPath, guardPath, intersectAllowedDirs, isGlobPattern, rootsForHealth,
+  isSecretPath, matchNamePattern, namesSecretFile, redactSecrets, type GuardOptions,
 } from "./guard.js";
 import { clamp, extList, parseDate, sha256File, walkFiles, walkNotes } from "./fs-helpers.js";
 
@@ -810,7 +810,6 @@ function taskView(task: Task, offset = 0, limit = 20_000, compact = false) {
     totalChars: combined.length, offset, truncated: task.truncated || offset + limit < combined.length,
   };
 }
-const PRIVILEGE_RE = /(^|[\s;&|()\"'])(?:[^\s;&|()\"']*\/)?(sudo|doas|pkexec|runas)(\s|$|[\"'])/i;
 
 async function listProcesses(args: Record<string, unknown>) {
   const limit = clamp(args.limit, 50, 200);
@@ -1011,8 +1010,8 @@ async function phase3Tool(tool: string, args: Record<string, unknown>, dirs: str
     const command = String(args.command ?? "").trim();
     if (!command) throw err("BAD_ARGS", "command required");
     if (command.length > 10_000) throw err("TOO_LARGE", "command too long");
-    if (PRIVILEGE_RE.test(command)) throw err("FORBIDDEN", "privilege escalation (sudo/doas/pkexec/runas) is blocked");
-    if (!guardOpts.secrets && /(\.env(?!\.(?:example|sample|template)\b)|\.dev\.vars\b|\.envrc\b|\.ssh\/|\.aws\/|\.gnupg\/|id_(?:rsa|ed25519)|\.npmrc|\.netrc|\.(?:pem|key)\b)/i.test(command)) {
+    if (escalatesPrivileges(command)) throw err("FORBIDDEN", "privilege escalation (sudo/doas/pkexec/runas) is blocked");
+    if (!guardOpts.secrets && namesSecretFile(command)) {
       throw err("FORBIDDEN", "secret file access blocked (needs system-bypass + system-secrets grant)");
     }
     if (!scopes.includes("system-shell")) {

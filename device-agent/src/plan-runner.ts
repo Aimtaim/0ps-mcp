@@ -17,6 +17,7 @@
 // Ohne gesetztes Passwort: ehrlicher Fehler (PASSWORD_MISSING),
 // kein Klartext-Fallback, kein Plan mit Inhalt.
 import { generateLocalPlan } from "./ollama-agent.js";
+import { namesSecretFile } from "./guard.js";
 import {
   DEFAULT_PERMISSION_RULES, permissionDecision, toolCategory,
   type PermissionMode, type PermissionRules,
@@ -132,8 +133,7 @@ export function validatePlanSteps(
       args.timeoutMs = Math.min(120_000,
         Math.max(1_000, Number(args.timeoutMs ?? 60_000) || 60_000));
     }
-    if (/(\.env(?!\.(?:example|sample|template)\b)|\.dev\.vars\b|\.envrc\b|\.ssh\/|\.aws\/|\.gnupg\/|id_(?:rsa|ed25519)|\.npmrc|\.netrc|\.(?:pem|key)\b)/i
-      .test(serialized)) {
+    if (namesSecretFile(serialized)) {
       throw err("FORBIDDEN",
         `step ${i}: secret file access is blocked in plans`);
     }

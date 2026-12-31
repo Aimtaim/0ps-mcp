@@ -167,6 +167,56 @@ export async function guardNewPath(allowedDirs: string[], p: string, opts: Guard
 
 
 
+// --- Screening of shell commands and plan steps ---
+// These checks stop an assistant from reaching for a secret file or for sudo
+// by habit. They compare text and are not isolation: a command can still
+// build either name at run time.
+
+// Same names as before. What changed is where a match may start and end, so
+// that code and tool arguments are not mistaken for files:
+// - `.env` directly followed by a letter or digit is another word
+//   (`os.environ`, `app.environment`, `msg.envelope`). `.envrc` keeps its rule.
+// - `process.env`, `import.meta.env` and `Deno.env` are code
+//   (`grep -rn "process.env" src/`), unless a path separator is in front.
+// - `.pem` and `.key` need a file name or a path in front (`jq .key data.json`).
+const COMMAND_SECRET_RE = new RegExp([
+  String.raw`(?<!(?<![\\/])\b(?:process|import\.meta|Deno))\.env(?![A-Za-z0-9])(?!\.(?:example|sample|template)\b)`,
+  String.raw`\.dev\.vars\b`, String.raw`\.envrc\b`,
+  String.raw`\.ssh\/`, String.raw`\.aws\/`, String.raw`\.gnupg\/`,
+  String.raw`id_(?:rsa|ed25519)`, String.raw`\.npmrc`, String.raw`\.netrc`,
+  String.raw`(?<=[A-Za-z0-9_*?\]})\\/-])\.(?:pem|key)\b`,
+].join("|"), "i");
+/** True when a command line, or the arguments of a plan step, name a secret file. */
+export function namesSecretFile(text: string): boolean {
+  return COMMAND_SECRET_RE.test(text);
+}
+
+const PRIVILEGE_RE = /(^|[\s;&|()\"'`])(?:[^\s;&|()\"'`]*\/)?(sudo|doas|pkexec|runas)(\s|$|[\"'`])/i;
+// Tools that take the word as text and can neither run it nor write it to a
+// file. A line made only of these asks about sudo: `which sudo`,
+// `grep -rn sudo docs/ | head`.
+const TEXT_TOOLS = new Set(["echo", "printf", "grep", "egrep", "fgrep", "rg", "which", "whereis", "type",
+  "cat", "head", "tail", "wc", "cut", "tr", "ls"]);
+// Discarding output or joining the two streams writes nothing.
+const HARMLESS_REDIRECT_RE = /\d?>\s*\/dev\/null(?![\w.\/-])|\d?>&\d(?![\w.\/-])/g;
+/** True when a command would run sudo, doas, pkexec or runas. Any line that is
+ * not plainly a chain of read-only text tools keeps the strict rule. */
+export function escalatesPrivileges(command: string): boolean {
+  if (!PRIVILEGE_RE.test(command)) return false;
+  // Substitutions and groups can run their content.
+  if (/[`()]|\$\{/.test(command)) return true;
+  const line = command.replace(HARMLESS_REDIRECT_RE, " ");
+  // Writing the text to a file is no longer asking about it.
+  if (line.includes(">")) return true;
+  return !line.split(/&&|\|\||[;|&\n]/).every(part => {
+    if (!part.trim()) return true;
+    const head = /^\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*(\S+)/.exec(part)?.[1] ?? "";
+    const tool = head.replace(/^.*[\\/]/, "").toLowerCase();
+    // ripgrep runs the program given to --pre or --hostname-bin.
+    return TEXT_TOOLS.has(tool) && !(tool === "rg" && /(^|\s)--(?:pre|hostname-bin)(?:[=\s]|$)/.test(part));
+  });
+}
+
 export function redactSecrets(text: string): string {
   return text
     .replace(/\b(Bearer)\s+[A-Za-z0-9._~+/=-]+/gi, "$1 ***")
