@@ -14,6 +14,47 @@ test("security audit: secret path patterns cover dev vars", () => {
   assert.equal(isSecretPath("/x/readme.md"), false);
 });
 
+test("secret names: the same answer with a folder in front, on POSIX and Windows", () => {
+  const secret = [
+    // .env at the start of the name or as a whole part of it.
+    ".env", ".env.local", ".env.production", ".env.example.bak", ".env-prod", ".env_backup", ".env~",
+    "prod.env", "staging.env", "docker.env", "process.env", "prod.env.local",
+    // Conventional credential files and key formats.
+    ".envrc", ".npmrc", ".netrc", ".pgpass", ".htpasswd", ".dev.vars", ".dev.vars.local", ".git-credentials", ".vault-token",
+    "id_rsa", "id_ed25519.pub", "credentials", "credentials.json", "credentials.js", "secrets", "secrets.json", "secrets.py", "secret.txt",
+    "server.pem", "server.key", "cert.p12", "store.pfx", "app.keystore", "release.jks", "key.ppk", "vault.kdbx", "AuthKey_ABC.p8",
+    // A secret word as a whole word, also at the start of the name and in the plural.
+    "password", "password.txt", "passwords.csv", "Passwords.md", "db-password.txt", "my_password.txt", "passwd.bak", "db_passwd",
+    "token", "token.json", "access-token.txt", "refresh_token.json", "api_key.json", "api-key.txt", "apikey", "api_keys.json",
+    "private-key.txt", "private_key", "my-secrets.json", "app-secrets.yaml", "client_secret_123.json", "aws-credentials.json",
+    // A source file whose name ends in "secret" marks values, not code about them.
+    "config.secret.ts", "app.secrets.js", "client_secret.py", "my-secret.ts",
+  ];
+  const open = [
+    "readme.md", "package.json", "notes.txt", "environment.ts", "env.ts", "my.environment", "config",
+    // Templates carry no values.
+    ".env.example", ".env.sample", ".env.template", ".env-example", ".env_sample", "example.env", "sample.env", "prod.env.example",
+    // Other words that merely contain a secret word, and design tokens.
+    "tokenizer.json", "tokenize.py", "tokens.json", "design-tokens.json", "smbpasswd", "slides.txt",
+    // Source code about secrets is not a secret. The exact names in the list above stay hidden.
+    "secret-manager.go", "secret-storage.ts",
+    "password.ts", "password.py", "token.ts", "auth.token.ts", "api-key.service.ts", "private-key.ts", "reset-password.tsx",
+    "forgot-password.vue", "change-password.html", "password-reset.sql", "add_api_key.sql", "secret-storage.test.ts",
+    "user-credentials.ts", "app.env.ts",
+    // The account list holds no passwords.
+    "passwd",
+  ];
+  for (const [names, expected] of [[secret, true], [open, false]] as const) {
+    for (const name of names) {
+      for (const path of [name, "/home/kim/project/" + name, "C:\\Users\\Kim\\project\\" + name])
+        assert.equal(isSecretPath(path), expected, path);
+    }
+  }
+  // Key and cloud folders hide everything below them.
+  for (const path of ["/home/kim/.ssh/config", "/home/kim/.aws/credentials", "/home/kim/.kube/config", "C:\\Users\\Kim\\.ssh\\known_hosts"])
+    assert.equal(isSecretPath(path), true, path);
+});
+
 test("security audit: privilege escalation via absolute path blocked", async () => {
   const root = await mkdtemp(join(tmpdir(), "lb-sec-"));
   const ctx = { deviceId: "dev1", name: "PC", permissionMode: "folder-bypass" as const, scopes: ["read", "write", "shell"] };
