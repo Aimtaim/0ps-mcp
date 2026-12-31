@@ -31,7 +31,7 @@ import {
   canonicalFolder, err, globToRegExp, guardNewPath, guardPath, intersectAllowedDirs, isGlobPattern, rootsForHealth,
   isSecretPath, matchNamePattern, redactSecrets, type GuardOptions,
 } from "./guard.js";
-import { clamp, extList, parseDate, sha256File, walkFiles } from "./fs-helpers.js";
+import { clamp, extList, parseDate, sha256File, walkFiles, walkNotes } from "./fs-helpers.js";
 
 export {
   globToRegExp, guardNewPath, guardPath, isGlobPattern, isSecretPath,
@@ -287,7 +287,10 @@ async function runToolInner(tool: string, args: Record<string, unknown>, allowed
     const focus = parseFocus(args.focus);
     if (focus && !pattern.trim()) throw err("BAD_ARGS", "focused filename search requires a pattern");
     const limit = clamp(args.limit, 50, 200), offset = clamp(args.offset, 0, 100_000);
-    const { files: all, hiddenSecrets } = await walkFiles(root, { extensions: extList(args.extensions), modifiedAfter: parseDate(args.modifiedAfter), modifiedBefore: parseDate(args.modifiedBefore), includeSecrets: guardOpts.secrets });
+    const walked = await walkFiles(root, { extensions: extList(args.extensions), modifiedAfter: parseDate(args.modifiedAfter), modifiedBefore: parseDate(args.modifiedBefore), includeSecrets: guardOpts.secrets });
+    const { files: all, hiddenSecrets } = walked;
+    // Tell the caller when folders were skipped or the walk stopped early.
+    const notes = walkNotes(walked);
     const hits = all.filter(f => matchNamePattern(pattern, relative(root, f.path)));
     if (focus) {
       // One public read call, no shell or plan. The internal batch guards each
@@ -296,9 +299,9 @@ async function runToolInner(tool: string, args: Record<string, unknown>, allowed
       const files = page.length ? (await runToolInner("read_multiple_files",
         { paths: page.map(f => f.path), focus }, dirs, ctx) as { files: unknown[] }).files : [];
       return { root, pattern, total: hits.length, hiddenSecrets, offset, hits: files,
-        truncated: offset + page.length < hits.length };
+        truncated: offset + page.length < hits.length, ...notes };
     }
-    return { root, pattern, glob: isGlobPattern(pattern), total: hits.length, hiddenSecrets, offset, hits: hits.slice(offset, offset + limit), truncated: offset + limit < hits.length };
+    return { root, pattern, glob: isGlobPattern(pattern), total: hits.length, hiddenSecrets, offset, hits: hits.slice(offset, offset + limit), truncated: offset + limit < hits.length, ...notes };
   }
   if (tool === "search_file_contents" || tool === "search_contents") {
     const root = await gp( String(args.path));
@@ -325,10 +328,14 @@ async function runToolInner(tool: string, args: Record<string, unknown>, allowed
       ctx.localPermissionMode, ctx.searchPlatform]) : "";
     const versions = cache || attempt?.track ? new Map<string, string>() : undefined;
     const limit = clamp(args.limit, 20, 100), offset = clamp(args.offset, 0, 100_000);
-    const { files, hiddenSecrets } = await walkFiles(root, {
+    const walked = await walkFiles(root, {
       parallelStats: true, versions, extensions,
       modifiedAfter: parseDate(args.modifiedAfter), modifiedBefore: parseDate(args.modifiedBefore), includeSecrets: guardOpts.secrets,
     });
+    const { files, hiddenSecrets } = walked;
+    // "truncated" below only covers the pages of hits. These fields say
+    // whether files were left out before any of them was read.
+    const notes = walkNotes(walked);
     const hits: unknown[] = [];
     const errors: unknown[] = [];
     const eligible = files.filter(f => f.size <= 20_000_000);
@@ -381,8 +388,8 @@ async function runToolInner(tool: string, args: Record<string, unknown>, allowed
       }
     }
     if (!errors.length) attempt?.commit(layout, negative, skipped);
-    if (page) return { root, query, scanned, hiddenSecrets, offset, ...page.result(), errors };
-    return { root, query, scanned, total: hits.length, hiddenSecrets, offset, hits: hits.slice(offset, offset + limit), truncated: offset + limit < hits.length, errors };
+    if (page) return { root, query, scanned, hiddenSecrets, offset, ...page.result(), errors, ...notes };
+    return { root, query, scanned, total: hits.length, hiddenSecrets, offset, hits: hits.slice(offset, offset + limit), truncated: offset + limit < hits.length, errors, ...notes };
   }
   if (tool === "create_directory") {
     const target = await gn( String(args.path));
@@ -397,11 +404,12 @@ async function runToolInner(tool: string, args: Record<string, unknown>, allowed
   }
   if (tool === "document_overview") {
     const root = await gp( String(args.path));
-    const { files, hiddenSecrets } = await walkFiles(root, {
+    const walked = await walkFiles(root, {
       extensions: extList(args.extensions) ?? [...DOC_EXT],
       modifiedAfter: parseDate(args.modifiedAfter), modifiedBefore: parseDate(args.modifiedBefore),
       maxFiles: clamp(args.maxFiles, 500, 2000), includeSecrets: guardOpts.secrets,
     });
+    const { files, hiddenSecrets } = walked;
     const overviewFiles: OverviewFile[] = [];
     for (const f of files) {
       const ex = f.size <= 20_000_000 ? await extractText(f.path) : null;
@@ -412,7 +420,7 @@ async function runToolInner(tool: string, args: Record<string, unknown>, allowed
       });
     }
     // Keine Inhalte in der Übersicht: nur Pfade, Kategorien, Gründe.
-    return { root, scanned: files.length, hiddenSecrets, parsers: await parserStatus(), ...buildOverview(overviewFiles, ctx.localDocumentRules) };
+    return { root, scanned: files.length, hiddenSecrets, parsers: await parserStatus(), ...buildOverview(overviewFiles, ctx.localDocumentRules), ...walkNotes(walked) };
   }
   if (tool === "copy_documents") {
     // Zielordner-Kopie mit Manifest; Originale unverändert, kein Überschreiben ohne Flag.
