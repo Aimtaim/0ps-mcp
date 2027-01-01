@@ -14,13 +14,38 @@ export async function sha256File(p: string): Promise<string> {
   return hash.digest("hex");
 }
 
+// Dependency, version-control and cache folders. They hold no documents of
+// the user, and a single one can use up the file limit before any real
+// content is reached. A walk that starts inside such a folder skips nothing.
+export const SKIPPED_FOLDERS: ReadonlySet<string> = new Set([
+  "node_modules", "bower_components", ".git", ".hg", ".svn", ".venv", "__pycache__",
+  ".cache", ".next", ".nuxt", ".turbo", ".wrangler", ".gradle", ".tox", ".mypy_cache",
+  ".pytest_cache", ".pnpm-store", ".terraform", ".dart_tool",
+]);
+const skippedFolder = (name: string) => SKIPPED_FOLDERS.has(name.toLowerCase());
+export const MAX_WALK_DEPTH = 10;
+
 export interface WalkOpts { versions?: Map<string, string>; parallelStats?: boolean; extensions?: string[]; modifiedAfter?: number; modifiedBefore?: number; maxFiles?: number; includeSecrets?: boolean }
-export async function walkFiles(root: string, opts: WalkOpts = {}): Promise<{ files: { path: string; size: number; mtime: string }[]; hiddenSecrets: number }> {
+export interface WalkResult {
+  files: { path: string; size: number; mtime: string }[];
+  hiddenSecrets: number;
+  /** Set when the walk stopped before it had seen everything below the root. */
+  limit?: "files" | "depth";
+  maxFiles: number;
+  /** Names of skipped dependency, version-control and cache folders, with their count. */
+  skippedFolders: Map<string, number>;
+}
+export async function walkFiles(root: string, opts: WalkOpts = {}): Promise<WalkResult> {
   const out: { path: string; size: number; mtime: string }[] = [];
   let hiddenSecrets = 0;
+  let limit: WalkResult["limit"];
+  const skippedFolders = new Map<string, number>();
+  const skip = !root.split(/[\\/]/).some(skippedFolder);
   const max = opts.maxFiles ?? 2000;
   const walk = async (dir: string, depth: number): Promise<void> => {
-    if (out.length >= max || depth > 10) return;
+    // The file limit takes precedence: it says more than a deep folder.
+    if (out.length >= max) { limit = "files"; return; }
+    if (depth > MAX_WALK_DEPTH) { limit ??= "depth"; return; }
     // Keep traversal, filtering and limits in their original order. A directory
     // boundary or the remaining quota always drains the previous group first.
     const pending: Promise<(typeof out)[number] | null>[] = [];
@@ -29,11 +54,15 @@ export async function walkFiles(root: string, opts: WalkOpts = {}): Promise<{ fi
       pending.length = 0;
     };
     for (const e of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
-      if (out.length >= max) return;
+      if (out.length >= max) { limit = "files"; return; }
       const full = join(dir, e.name);
       if (isPrivateStorage(full)) { hiddenSecrets++; continue; }
       if (e.isSymbolicLink()) continue; // Symlinks nie verfolgen
       if (e.isDirectory()) {
+        if (skip && skippedFolder(e.name)) {
+          skippedFolders.set(e.name, (skippedFolders.get(e.name) ?? 0) + 1);
+          continue;
+        }
         if (pending.length) await drain();
         await walk(full, depth + 1);
         continue;
@@ -71,7 +100,23 @@ export async function walkFiles(root: string, opts: WalkOpts = {}): Promise<{ fi
     if (pending.length) await drain();
   };
   await walk(root, 0);
-  return { files: out, hiddenSecrets };
+  return { files: out, hiddenSecrets, limit, maxFiles: max, skippedFolders };
+}
+
+/** Result fields that tell the caller what a search did not look at. Empty
+ * for a complete walk, so existing results keep their exact shape. */
+export function walkNotes(walk: Pick<WalkResult, "limit" | "maxFiles" | "skippedFolders">) {
+  const notes: string[] = [];
+  if (walk.limit === "files") notes.push(`Stopped after ${walk.maxFiles} files, so later files were not looked at. Narrow path or extensions.`);
+  if (walk.limit === "depth") notes.push(`Folders more than ${MAX_WALK_DEPTH} levels below path were not looked at. Start from a deeper path.`);
+  const skipped = [...walk.skippedFolders].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
+  if (skipped.length) notes.push("Skipped " + skipped.slice(0, 6).map(([name, count]) => count > 1 ? `${name} (${count})` : name).join(", ") +
+    (skipped.length > 6 ? ", ..." : "") + ". To look inside such a folder, pass it as path.");
+  return {
+    ...(walk.limit ? { scanLimitReached: true as const } : {}),
+    ...(skipped.length ? { skippedFolders: skipped.reduce((sum, [, count]) => sum + count, 0) } : {}),
+    ...(notes.length ? { scanNote: notes.join(" ") } : {}),
+  };
 }
 
 export const parseDate = (v: unknown) => { const t = typeof v === "string" ? Date.parse(v) : NaN; return Number.isNaN(t) ? undefined : t; };

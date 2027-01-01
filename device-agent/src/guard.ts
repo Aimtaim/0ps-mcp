@@ -15,12 +15,51 @@ export function isPrivateStorage(p: string): boolean {
 export const err = (code: string, msg: string) => Object.assign(new Error(msg), { code });
 
 export interface GuardOptions { system?: boolean; secrets?: boolean }
-const SECRET_RE = /(^|[\\/])(\.env(?:\.[^\\/]*)?|\.dev\.vars(?:\.[^\\/]*)?|\.envrc|\.npmrc|\.netrc|id_(?:rsa|dsa|ecdsa|ed25519)(?:\.pub)?|credentials?(?:\.[^\\/]*)?|secrets?(?:\.[^\\/]*)?|[^\\/]*\.(?:pem|key|p12|pfx|keystore)|[^\\/]*(?:^|[-_.])(?:secret|token|credential|password|passwd|api[-_]?key|private[-_]?key)(?:[-_.][^\\/]*)?)$/i;
+
+// --- Secret files by name ---
+// Only the last part of a path is compared, plus the folders in
+// SECRET_DIR_RE. A name is a hint, not proof, so the rules lean towards
+// hiding: a wrongly hidden file costs a permission, a wrongly shown one
+// cannot be taken back.
 const SECRET_DIR_RE = /(^|[\\/])\.(?:ssh|aws|gnupg|kube)(?:[\\/]|$)/i;
+// Names that hold credentials by convention, and key or key-store formats.
+const SECRET_NAME_RE = /^(?:\.dev\.vars(?:\..*)?|\.envrc|\.npmrc|\.netrc|\.pgpass|\.?htpasswd|id_(?:rsa|dsa|ecdsa|ed25519)(?:\.pub)?|credentials?(?:\..*)?|secrets?(?:\..*)?|.*\.(?:pem|key|p8|p12|pfx|keystore|jks|ppk|kdbx))$/i;
+// ".env" at the start of the name (.env, .env.local, .env-prod) or as a whole
+// part of it (prod.env, prod.env.local).
+const ENV_START_RE = /^\.env(?:$|~$|[-_.](.*)$)/i;
+const ENV_PART_RE = /^(.+)\.env(?:\.(.*))?$/i;
+const TEMPLATE_RE = /^(?:example|sample|template)$/i;
+// A secret word as a whole word of the name: password.txt, db-password.txt,
+// api_key.json, .git-credentials. "tokens" is left out because design tokens
+// (tokens.json, design-tokens.json) are not secrets.
+const SECRET_WORD_RE = /(?:^|[-_.])(?:secrets?|token|credentials?|passwords?|passwd|api[-_]?keys?|private[-_]?keys?)(?:[-_.]|$)/i;
+// Source code describes how secrets are handled and is not one itself:
+// reset-password.tsx, auth.token.ts, add_api_key.sql. The exact names above
+// (secrets.py, credentials.js) stay hidden, and so does a source file whose
+// name ends in "secret" or "secrets" (config.secret.ts): that marks values.
+const SOURCE_EXT = new Set([
+  "ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs", "vue", "svelte", "astro",
+  "py", "rb", "php", "go", "rs", "java", "kt", "kts", "scala", "swift", "m", "mm",
+  "c", "h", "cc", "cpp", "cxx", "hpp", "hh", "cs", "fs", "dart", "lua", "ex", "exs", "erl", "clj",
+  "sql", "css", "scss", "sass", "less", "html", "htm", "hbs", "ejs", "erb", "njk", "twig",
+]);
+
 export function isSecretPath(p: string): boolean {
   const clean = p.replace(/\\/g, "/");
   if (/(^|\/)\.env\.(?:example|sample|template)$/i.test(clean)) return false;
-  return SECRET_RE.test(clean) || SECRET_DIR_RE.test(clean);
+  if (SECRET_DIR_RE.test(clean)) return true;
+  const name = clean.slice(clean.lastIndexOf("/") + 1);
+  if (SECRET_NAME_RE.test(name)) return true;
+  const start = ENV_START_RE.exec(name);
+  if (start) return !TEMPLATE_RE.test(start[1] ?? "");
+  const source = SOURCE_EXT.has((/\.([A-Za-z0-9]+)$/.exec(name)?.[1] ?? "").toLowerCase());
+  const part = ENV_PART_RE.exec(name);
+  // prod.env.example and example.env are templates, app.env.ts is code.
+  if (part && !source && !TEMPLATE_RE.test(part[2] ?? "") && !(part[2] === undefined && TEMPLATE_RE.test(part[1]))) return true;
+  // The account list /etc/passwd holds no passwords and is read all the time.
+  if (name.toLowerCase() === "passwd") return false;
+  if (source) return /(?:^|[-_.])secrets?$/i.test(name.slice(0, name.lastIndexOf(".")));
+  return SECRET_WORD_RE.test(name);
 }
 /** Glob erkennen: *, ?, [..] oder {a,b}. Ohne Glob bleibt Substring-Suche. */
 export function isGlobPattern(pattern: string): boolean {
@@ -166,6 +205,88 @@ export async function guardNewPath(allowedDirs: string[], p: string, opts: Guard
 }
 
 
+
+// --- Screening of shell commands and plan steps ---
+// These checks stop an assistant from reaching for a secret file or for sudo
+// by habit. They compare text and are not isolation: a command can still
+// build either name at run time.
+
+// Same names as before. What changed is where a match may start and end, so
+// that code and tool arguments are not mistaken for files:
+// - `.env` directly followed by a letter or digit is another word
+//   (`os.environ`, `app.environment`, `msg.envelope`). `.envrc` keeps its rule.
+// - `process.env`, `import.meta.env` and `Deno.env` are code
+//   (`grep -rn "process.env" src/`), unless a path separator is in front.
+// - `.pem` and `.key` need a file name or a path in front (`jq .key data.json`).
+const COMMAND_SECRET_RE = new RegExp([
+  String.raw`(?<!(?<![\\/])\b(?:process|import\.meta|Deno))\.env(?![A-Za-z0-9])(?!\.(?:example|sample|template)\b)`,
+  String.raw`\.dev\.vars\b`, String.raw`\.envrc\b`,
+  String.raw`\.ssh[\\/]`, String.raw`\.aws[\\/]`, String.raw`\.gnupg[\\/]`,
+  String.raw`id_(?:rsa|ed25519)`, String.raw`\.npmrc`, String.raw`\.netrc`,
+  String.raw`(?<=[A-Za-z0-9_*?\]})\\/-])\.(?:pem|key)\b`,
+].join("|"), "i");
+/** True when a command line, or the arguments of a plan step, name a secret file. */
+export function namesSecretFile(text: string): boolean {
+  return COMMAND_SECRET_RE.test(text);
+}
+
+// Also with a Windows path in front and with .exe (C:\Windows\System32\runas.exe).
+const PRIVILEGE_RE = /(^|[\s;&|()\"'`])(?:[^\s;&|()\"'`]*[\\/])?(sudo|gsudo|doas|pkexec|runas)(?:\.exe)?(\s|$|[\"'`])/i;
+// Tools that take the word as text and can neither run it nor write it to a
+// file. A line made only of these asks about sudo: `which sudo`,
+// `grep -rn sudo docs/ | head`, `where sudo` in cmd.exe.
+const TEXT_TOOLS = new Set(["echo", "printf", "grep", "egrep", "fgrep", "rg", "which", "whereis", "type",
+  "cat", "head", "tail", "wc", "cut", "tr", "ls", "where", "findstr", "dir"]);
+// Discarding output or joining the two streams writes nothing.
+const HARMLESS_REDIRECT_RE = /\d?>\s*\/dev\/null(?![\w.\/-])|\d?>&\d(?![\w.\/-])/g;
+/** True when a command would run sudo, doas, pkexec or runas. Any line that is
+ * not plainly a chain of read-only text tools keeps the strict rule. */
+export function escalatesPrivileges(command: string): boolean {
+  if (!PRIVILEGE_RE.test(command)) return false;
+  // Substitutions and groups can run their content.
+  if (/[`()]|\$\{/.test(command)) return true;
+  const line = command.replace(HARMLESS_REDIRECT_RE, " ");
+  // Writing the text to a file is no longer asking about it.
+  if (line.includes(">")) return true;
+  return !line.split(/&&|\|\||[;|&\n]/).every(part => {
+    if (!part.trim()) return true;
+    const head = /^\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*(\S+)/.exec(part)?.[1] ?? "";
+    const tool = head.replace(/^.*[\\/]/, "").toLowerCase();
+    // ripgrep runs the program given to --pre or --hostname-bin.
+    return TEXT_TOOLS.has(tool) && !(tool === "rg" && /(^|\s)--(?:pre|hostname-bin)(?:[=\s]|$)/.test(part));
+  });
+}
+
+/** True when a shell command names an absolute path outside the granted
+ * folders or steps up with "..". Like the checks above it compares text. */
+export function namesOutsidePath(command: string, roots: string[], platform: string = process.platform,
+    env: Record<string, string | undefined> = process.env): boolean {
+  if (platform !== "win32") {
+    const absPaths = command.match(/(?:^|[\s"'])(\/[A-Za-z0-9._~+\/-]+)/g)?.map(x => x.trim().replace(/^["']/, "")) ?? [];
+    const allowed = [...roots, "/usr", "/bin", "/sbin", "/dev/null"];
+    return absPaths.some(path => !allowed.some(root => path === root || path.startsWith(root + "/"))) ||
+      /(^|[\s"'])\.\.(?:\/|$|[\s"';&|])/.test(command);
+  }
+  // cmd.exe. A single /word is a switch (dir /b, findstr /s), so only these
+  // count as paths: C:\..., a bare drive, \\server\share, and \Windows\... or
+  // /Windows/... on the current drive. Program folders stand in for /usr.
+  const plain = (path: string) => path.replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
+  const allowed = [...roots, (env.SystemRoot || env.windir || "C:\\Windows") + "\\System32",
+    env.ProgramFiles || "C:\\Program Files", env["ProgramFiles(x86)"] || "C:\\Program Files (x86)"].map(plain);
+  const words: string[] = [];
+  // Quoted parts first, so that a path with spaces stays whole.
+  const rest = command.replace(/"([^"]*)"/g, (_, inner: string) => { words.push(inner); return " "; });
+  words.push(...rest.split(/[\s'<>|&;,()=]+/));
+  return words.some(word => {
+    if (/^\.\.(?:[\\/]|$)/.test(word)) return true;
+    if (/^[A-Za-z]:[\\/]/.test(word)) {
+      const path = plain(word);
+      return !allowed.some(root => path === root || path.startsWith(root + "\\"));
+    }
+    return /^[A-Za-z]:$/.test(word) || /^(?:\\\\|\/\/)[A-Za-z0-9._-]+[\\/][^\\/\s]/.test(word) ||
+      /^[\\/][A-Za-z0-9 ._$~()-]+[\\/][A-Za-z0-9._$~()-]/.test(word);
+  });
+}
 
 export function redactSecrets(text: string): string {
   return text

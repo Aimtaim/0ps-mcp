@@ -58,6 +58,13 @@ test("Verbindungs-Test: Status je Zeile mit naechstem Schritt", () => {
     assert.match(miss.join("\n"), new RegExp(text));
   }
   assert.deepEqual(miss.filter(line => line.includes("npx")), ["  npx @0ps/mcp check"]);
+  // Behind a proxy both outcomes say so, and a failure points at the variable.
+  const base = { gateway: "https://gateway.0ps.ch", loginEmail: null, paired: true, deviceName: "pop-os", rawSet: true, proxy: true };
+  assert.match(connectionCheckLines({ ...base, gatewayOk: true }, "de")[0], /^\[ok\]\s+Gateway:\s+erreichbar über den Proxy · https:\/\/gateway\.0ps\.ch$/);
+  assert.match(connectionCheckLines({ ...base, gatewayOk: true }, "en")[0], /reachable through the proxy · /);
+  const blocked = (lang: "de" | "en") => connectionCheckLines({ ...base, gatewayOk: false }, lang).join(" ").replace(/\s+/g, " ");
+  assert.match(blocked("de"), /nicht erreichbar \(über den Proxy\).*Proxy-Adresse in HTTPS_PROXY/);
+  assert.match(blocked("en"), /not reachable \(through the proxy\).*proxy address in HTTPS_PROXY/);
 });
 
 test("check prioritises one actionable, copyable step in both languages", () => {
@@ -188,6 +195,12 @@ test("doctor preserves privacy and prioritises hard failures over optional setti
     assert.doesNotMatch(report, /internal|private|secret/);
     const clean = await runDoctor({...input, lang}, healthy);
     assert.doesNotMatch(doctorReport(clean, lang), /npx|\[WARN\]|\[FAIL\]/);
+    // Behind a proxy the report says so and points at the variable, without a host name.
+    const flat = (checks: Awaited<ReturnType<typeof runDoctor>>) => doctorReport(checks, lang).replace(/\s+/g, " ");
+    assert.match(flat(await runDoctor({...input, lang, proxy:true}, healthy)),
+      lang === "de" ? /Erreichbar \(über den Proxy\)/ : /responds \(through the proxy\)/);
+    assert.match(flat(await runDoctor({...input, lang, proxy:true}, async () => { throw Error("secret"); })),
+      lang === "de" ? /nicht erreichbar \(über den Proxy\).*Proxy-Adresse in HTTPS_PROXY/ : /not reachable \(through the proxy\).*proxy address in HTTPS_PROXY/);
   }
 });
 
@@ -454,6 +467,8 @@ test("Gateway diagnostics distinguish a website, timeouts, DNS and server outage
     ["busy",()=>new Response("private",{status:503}),"check"],
     ["dns",()=>{throw Error("private",{cause:{code:"ENOTFOUND"}});},"status"],
     ["timeout",()=>{throw new DOMException("private","TimeoutError");},"check"],
+    ["certificate",()=>{throw new TypeError("fetch failed",{cause:{code:"SELF_SIGNED_CERT_IN_CHAIN",message:"private"}});},"check"],
+    ["certificate",()=>{throw new TypeError("fetch failed",{cause:{code:"CERT_NOT_YET_VALID"}});},"check"],
     ["network",()=>{throw Error("private");},"check"],
   ] as const){
     const gatewayIssue=await probeGateway(gateway,async ()=>reply());
@@ -463,6 +478,14 @@ test("Gateway diagnostics distinguish a website, timeouts, DNS and server outage
         paired:true,deviceName:"pc",rawSet:true},lang,{isTty:false}).join("\n");
       assert.doesNotMatch(text,/private|<html>|\[ok\]\s+Gateway/);
       assert.ok(text.endsWith("npx @0ps/mcp "+command),text);
+      // A refused certificate names the two usual causes, in the check and in the doctor report.
+      const doctor=doctorReport(await runDoctor({lang,nodeVersion:"v22.0.0",gateway,paired:true,mode:"ask",directoryCount:1,
+        accessibleDirectories:1,rawConfigured:true,serviceStatus:"active"},async ()=>reply()),lang);
+      for(const report of [text,doctor]){
+        assert.equal(/NODE_EXTRA_CA_CERTS/.test(report),issue==="certificate",report);
+        assert.equal(/Datum und Uhrzeit|date and time/.test(report.replace(/\s+/g," ")),issue==="certificate",report);
+      }
+      assert.doesNotMatch(doctor,/private/);
     }
   }
   assert.equal(await probeGateway(gateway,async()=> Response.json({ok:true,service:"localbridge-gateway"})),undefined);

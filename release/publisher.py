@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -20,19 +21,42 @@ PACKAGE = REGISTRY + "@0ps%2fmcp"
 VERSION = verify.VERSION
 NAME = rehearsal.NAME
 EMAIL = "npm@0ps.ch"
+CONFIRM = "https://www.npmjs.com/"
 
 
-def npm(directory, *args):
+class SecondFactor(SystemExit):
+    """npm turned a command down until a person confirms a second factor."""
+
+
+def npm(directory, *args, ask=False):
     # Never echo a profile response, token, HTTP header or npm diagnostic.
-    result = subprocess.run(
-        ["npm", *args, "--registry=" + REGISTRY, "--fetch-retries=0", "--no-update-notifier"],
-        cwd=directory, env={"GIT_CEILING_DIRECTORIES": str(directory.parent),
-                            **{k: os.environ[k] for k in ("HOME", "PATH", "LANG") if k in os.environ}},
-        timeout=65, capture_output=True)
+    command = ["npm", *args, "--registry=" + REGISTRY, "--fetch-retries=0", "--no-update-notifier"]
+    env = {"GIT_CEILING_DIRECTORIES": str(directory.parent),
+           **{k: os.environ[k] for k in ("HOME", "PATH", "LANG") if k in os.environ}}
+    if not ask:
+        result = subprocess.run(command, cwd=directory, env=env, timeout=65, capture_output=True)
+        if result.returncode:
+            if b"EOTP" in result.stderr + result.stdout:
+                raise SecondFactor("STOP: npm " + args[0] + " needs a second factor")
+            reason = " (E403)" if b"E403" in result.stderr else ""
+            raise SystemExit("STOP: npm " + args[0] + " did not succeed" + reason)
+        return result.stdout.decode().strip()
+    # npm gets the terminal for this one command. It asks for a second factor
+    # only there. It prints the address to confirm with the identifier hidden
+    # and offers to start the system's browser command. npm 11 ignores a
+    # configured browser, so that command is replaced on the search path:
+    # confirm.py shows the address on the terminal and needs no display.
+    helper = [sys.executable, "-I", "-B", str(Path(__file__).resolve().with_name("confirm.py")), CONFIRM]
+    with tempfile.TemporaryDirectory(prefix="ops-confirm-") as folder:
+        for name in ("xdg-open", "open"):
+            stand_in = Path(folder) / name
+            stand_in.write_text("#!/bin/sh\nexec " + shlex.join(helper) + ' "$1"\n', encoding="utf-8")
+            stand_in.chmod(0o700)
+        env["PATH"] = folder + os.pathsep + env.get("PATH", "")
+        result = subprocess.run(command, cwd=directory, env=env, timeout=600)
     if result.returncode:
-        reason = " (E403)" if b"E403" in result.stderr else ""
-        raise SystemExit("STOP: npm " + args[0] + " did not succeed" + reason)
-    return result.stdout.decode().strip()
+        raise SystemExit("STOP: npm " + args[0] + " did not succeed")
+    return ""
 
 
 def read(url, limit):
@@ -140,10 +164,22 @@ def publish(work, confirmation):
     # directory form exercised by the offline rehearsal, outside the checkout.
     require(rehearsal.read_source(package)[1] == files, "package changed since rehearsal")
     print("Starting a single upload. If interrupted, check npm before retrying.", flush=True)
-    receipt = json.loads(npm(package, "publish", ".", "--access=public", "--tag=latest",
-                             "--ignore-scripts", "--no-workspaces", "--json", "--provenance=false"))
-    require(receipt["name"] == NAME and receipt["version"] == VERSION
-            and receipt["integrity"] == verify.SRI, "check the live release before continuing")
+    upload = ("publish", ".", "--access=public", "--tag=latest", "--ignore-scripts",
+              "--no-workspaces", "--provenance=false")
+    try:
+        receipt = json.loads(npm(package, *upload, "--json"))
+        require(receipt["name"] == NAME and receipt["version"] == VERSION
+                and receipt["integrity"] == verify.SRI, "check the live release before continuing")
+    except SecondFactor:
+        # npm turned the attempt down before it took the archive, so the next
+        # one is still a single upload. Only a person at a terminal can confirm
+        # it. Without the receipt, the checks below compare the public version.
+        require(sys.stdin.isatty() and sys.stdout.isatty(),
+                "npm asks for a second factor. Run this command in a terminal")
+        print("npm asks for a second factor and takes over the terminal for the upload.\n"
+              "Press ENTER when npm offers to open the browser. The address to confirm appears then.",
+              flush=True)
+        npm(package, *upload, ask=True)
     print("npm accepted the upload. Checking the published version.", flush=True)
     post(package_info(), who, tags)
 

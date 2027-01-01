@@ -343,10 +343,12 @@ export async function serviceStatus(
         const enabled = await probe("is-enabled");
         if (active === "active" || enabled === "enabled") {
           found = `${(de ? "Dienst:" : "Service:").padEnd(13)}${unit} (${active || "inactive"}, ${enabled || "disabled"})`;
+          // systemd keeps what the agent prints. launchd and the Windows task keep nothing.
+          lines.push(found, `${(de ? "Protokoll:" : "Log:").padEnd(13)}journalctl --user -u ${unit} -e`);
           break;
         }
       }
-      lines.push(found ?? `${(de ? "Dienst:" : "Service:").padEnd(13)}${de ? "nicht aktiv" : "not active"} (${SYSTEMD_UNIT_CANDIDATES.join(", ")})`);
+      if (!found) lines.push(`${(de ? "Dienst:" : "Service:").padEnd(13)}${de ? "nicht aktiv" : "not active"} (${SYSTEMD_UNIT_CANDIDATES.join(", ")})`);
     } else if (platform === "darwin") {
       const uid = typeof process.getuid === "function" ? process.getuid() : 501;
       const { stdout } = await runner("launchctl", ["print", `gui/${uid}/${LAUNCHD_LABEL}`]);
@@ -361,6 +363,51 @@ export async function serviceStatus(
     lines.push(de ? "Dienststatus: nicht aktiv oder Plattform-Tool nicht verfügbar." : "Service status: not active or platform tool unavailable.");
   }
   return lines;
+}
+
+// A background start (systemd, launchd) gets a bare search path, not the one
+// of the user's shell. The commands the agent runs for a chat and the document
+// tools would not be found there: node and npm, Homebrew, ~/.local/bin. The
+// agent completes its own search path when it starts, so the autostart entry
+// can stay byte for byte what earlier versions wrote and check.
+export function completedPath(current: string | undefined, nodePath: string, home: string, os: string,
+    exists: (dir: string) => boolean): string | undefined {
+  if (os !== "linux" && os !== "darwin") return current;
+  const entries = (current ?? "").split(":").filter(Boolean), nodeDir = dirname(nodePath);
+  // The agent's own Node.js first, so that node, npm and npx are the same version.
+  const out = entries.includes(nodeDir) ? entries : [nodeDir, ...entries];
+  const usual = os === "darwin"
+    ? ["/opt/homebrew/bin", "/opt/homebrew/sbin", "/usr/local/bin", join(home, ".local", "bin"), join(home, "bin"), "/opt/local/bin"]
+    : [join(home, ".local", "bin"), join(home, "bin"), "/usr/local/bin", "/snap/bin"];
+  for (const dir of [...usual, "/usr/bin", "/bin", "/usr/sbin", "/sbin"]) if (!out.includes(dir) && exists(dir)) out.push(dir);
+  return out.join(":");
+}
+
+// Autostart keeps the exact Node.js path of the day it was set up. A version
+// manager stores every version in its own folder, so removing or replacing
+// that version later leaves an entry that no longer starts.
+const VERSIONED_NODE_RE = /[\\/](?:\.nvm[\\/]versions|nvm[\\/]v\d[^\\/]*|\.fnm|fnm_multishells|fnm[\\/]node-versions|\.volta|\.asdf|\.nodenv|\.local[\\/]share[\\/]mise|Cellar[\\/]node(?:@\d+)?|n[\\/]versions)[\\/]/i;
+export const versionedNodePath = (nodePath: string) => VERSIONED_NODE_RE.test(nodePath);
+
+/** Whether the user's services keep running without an open session. */
+export async function lingerEnabled(user: string, os: string = process.platform, runner: Runner = probeUnit): Promise<boolean | undefined> {
+  if (os !== "linux" || !/^[A-Za-z0-9._-]{1,64}$/.test(user)) return;
+  try {
+    const value = (await runner("loginctl", ["show-user", user, "--property=Linger", "--value"])).stdout.trim();
+    return value === "yes" ? true : value === "no" ? false : undefined;
+  } catch { return undefined; }
+}
+
+/** Things a working autostart depends on later. Shown once after setup. */
+export function startupNotes(info: { platform: string; nodePath: string; linger?: boolean }, lang: CliLang): string[] {
+  const de = lang === "de", notes: string[] = [];
+  if (versionedNodePath(info.nodePath)) notes.push(de
+    ? "Der Autostart nutzt genau dieses Node.js: " + info.nodePath + "\nWenn du diese Version entfernst oder ersetzt, richte den Autostart erneut ein: npx @0ps/mcp install"
+    : "Autostart uses exactly this Node.js: " + info.nodePath + "\nIf you remove or replace that version, set autostart up again: npx @0ps/mcp install");
+  if (info.platform === "linux" && info.linger === false) notes.push(de
+    ? "Der Dienst läuft, solange du angemeldet bist. Für einen Rechner ohne offene Sitzung (Server, SSH): loginctl enable-linger"
+    : "The service runs while you are signed in. For a machine without an open session (server, SSH): loginctl enable-linger");
+  return notes;
 }
 
 /** Identify the running Linux unit, not just an installed service with a

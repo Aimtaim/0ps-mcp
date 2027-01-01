@@ -24,6 +24,18 @@ In Windows Command Prompt and PowerShell, use `npx.cmd @0ps/mcp`. This also work
 
 The agent retries brief connection failures until the confirmation expires. If time runs out, run the displayed command again and compare the new code. For a new pairing, keep standard error attached to the terminal so that private links and codes stay out of log files.
 
+### Connect through a proxy
+
+In a network that only lets a proxy out, set the proxy address before you start the agent. The agent reads `HTTPS_PROXY` and `NO_PROXY` the way curl and npm do.
+
+```sh
+HTTPS_PROXY=http://proxy.example:3128 npx @0ps/mcp
+```
+
+In Windows PowerShell, set `$env:HTTPS_PROXY = "http://proxy.example:3128"` first. The connection to the gateway stays encrypted inside the proxy's tunnel, and the agent still checks the gateway's certificate. If your network inspects HTTPS traffic, also point `NODE_EXTRA_CA_CERTS` to your organisation's certificate file. For a proxy that asks for a sign-in, put the user name and password into the address. `npx @0ps/mcp check` shows whether the gateway was reached through the proxy. SOCKS proxies and automatic proxy configuration (PAC) are not supported.
+
+Autostart does not see the variables of your terminal. Set the variable for your user account instead: on Windows as a user environment variable, on Linux in `~/.config/environment.d/proxy.conf` with the line `HTTPS_PROXY=http://proxy.example:3128`, on macOS with `launchctl setenv HTTPS_PROXY http://proxy.example:3128` after each restart.
+
 ### Connect your AI chat
 
 Follow the [connection guide](https://gateway.0ps.ch/anleitung) for an app that supports remote MCP servers with OAuth. Enter `https://gateway.0ps.ch/mcp`, sign in with the same 0ps account and ask the chat to run `list_devices`. Ask it to read the sample file. Check the terminal activity and the result in chat. **Tool results travel through the gateway and may include file contents.**

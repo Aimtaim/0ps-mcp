@@ -14,8 +14,8 @@ import tempfile
 from release.privacy import clean
 
 ROOT = Path(__file__).resolve().parent / "device-agent"
-VERSION = "0.4.73"
-SRI = "sha512-s4CkdEu5lQfHKbh0LH8NUgaM38fMSIzs6ql2HRB598wh1DsUfnbqAxrMKhUl0N3oeDP4znmb7Ta4PpWKXJ0MqQ=="
+VERSION = "0.4.74"
+SRI = "sha512-wT9rYxKhddI8+sanWUKWYaQR+ubgk27PaaF83igmjJi6RAL81NE373NuSPKq9Fo7HOTKxuk0EMB2cgLzvs6VFA=="
 META = {"LICENSE", "README.md", "package.json"}
 
 
@@ -90,8 +90,8 @@ def verified_files(archive):
                     or not (name in META or re.fullmatch(r"dist/[a-z0-9-]+\.js", name))):
                 raise ValueError(f"Unexpected npm entry: {entry.name!r}")
             files[name] = tar.extractfile(entry).read()
-    if len(files) != 92 or not META.issubset(files):
-        raise ValueError("Expected 89 modules and 3 metadata files.")
+    if len(files) != 94 or not META.issubset(files):
+        raise ValueError("Expected 91 modules and 3 metadata files.")
     check_package(json.loads(files["package.json"]), "Archived package.json")
     return files
 

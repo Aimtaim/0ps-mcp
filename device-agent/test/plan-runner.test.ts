@@ -157,6 +157,15 @@ test("plan-raw: sudo/Secrets verboten, Abbruch markiert Schritte", async () => {
       title: "X",
       steps: [{ tool: "read_file", args: { path: "/docs/.env" } }],
     }, ALLOWED), /secret/);
+    // Code that mentions process.env is not a secret file, a command that reads one is.
+    await encryptPlan({
+      title: "X",
+      steps: [{ tool: "execute_command", args: { command: "grep -rn \"process.env\" src/ | head -5" } }],
+    }, ALLOWED);
+    await assert.rejects(encryptPlan({
+      title: "X",
+      steps: [{ tool: "execute_command", args: { command: "cat prod.env" } }],
+    }, ALLOWED), /secret/);
     const enc = await encryptPlan({
       title: "Abbruch",
       steps: [{ tool: "list_directory", args: { path: "/docs" } }],

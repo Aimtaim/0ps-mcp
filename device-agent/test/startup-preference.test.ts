@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { access, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { installService, launchdPlist, serviceFilePath, systemdUnit, windowsInstallHint, windowsInstallIssue, windowsTaskScript, WINDOWS_TASK_MATCH, WINDOWS_TASK_SETTINGS } from "../src/service.js";
+import { completedPath, installService, launchdPlist, lingerEnabled, serviceFilePath, serviceStatus, startupNotes, systemdUnit, versionedNodePath, windowsInstallHint, windowsInstallIssue, windowsTaskScript, WINDOWS_TASK_MATCH, WINDOWS_TASK_SETTINGS } from "../src/service.js";
 import { startupPreference } from "../src/startup-preference.js";
 
 const yes = async () => true;
@@ -325,4 +325,65 @@ test("startup: reject unsupported paths and temporary installs, keep diagnostic 
   assert.deepEqual(await startupPreference("enable", spec, noPrompt, { ...opts, platform: "other" }), failed("unsupported"));
   opts.run = async () => { throw new Error("diagnostics"); };
   assert.deepEqual(await startupPreference("status", spec, noPrompt, opts), failed("failed"));
+});
+
+test("autostart notes name a version-pinned Node.js and a Linux session without lingering", async () => {
+  for (const path of [
+    "/home/kim/.nvm/versions/node/v22.19.0/bin/node", "/Users/kim/.volta/tools/image/node/22.19.0/bin/node",
+    "/opt/homebrew/Cellar/node/24.2.0/bin/node", "/usr/local/Cellar/node@22/22.19.0/bin/node",
+    "/home/kim/.local/share/mise/installs/node/22/bin/node", "/home/kim/.asdf/installs/nodejs/22.19.0/bin/node",
+    "/run/user/1000/fnm_multishells/123_456/bin/node", "/usr/local/n/versions/node/22.19.0/bin/node",
+    "C:\\Users\\Kim\\AppData\\Roaming\\nvm\\v22.19.0\\node.exe", "C:\\Users\\Kim\\AppData\\Roaming\\fnm\\node-versions\\v22.19.0\\installation\\node.exe",
+  ]) assert.equal(versionedNodePath(path), true, path);
+  for (const path of ["/usr/bin/node", "/usr/local/bin/node", "/opt/homebrew/bin/node", "C:\\Program Files\\nodejs\\node.exe", "/snap/bin/node"])
+    assert.equal(versionedNodePath(path), false, path);
+
+  const nvm = "/home/kim/.nvm/versions/node/v22.19.0/bin/node";
+  assert.deepEqual(startupNotes({ platform: "linux", nodePath: "/usr/bin/node", linger: true }, "en"), []);
+  assert.deepEqual(startupNotes({ platform: "linux", nodePath: "/usr/bin/node" }, "en"), []);
+  assert.deepEqual(startupNotes({ platform: "darwin", nodePath: "/opt/homebrew/bin/node", linger: false }, "de"), []);
+  for (const lang of ["en", "de"] as const) {
+    const [node, session, ...rest] = startupNotes({ platform: "linux", nodePath: nvm, linger: false }, lang);
+    assert.deepEqual(rest, []);
+    assert.ok(node.includes(nvm) && node.includes("npx @0ps/mcp install"));
+    assert.ok(session.includes("loginctl enable-linger"));
+  }
+  assert.notEqual(startupNotes({ platform: "linux", nodePath: nvm }, "en")[0], startupNotes({ platform: "linux", nodePath: nvm }, "de")[0]);
+
+  // Only Linux asks loginctl, with a plain account name, and an unclear answer stays undefined.
+  const calls: string[][] = [];
+  const answer = (stdout: string) => async (cmd: string, args: string[]) => { calls.push([cmd, ...args]); return { stdout }; };
+  assert.equal(await lingerEnabled("kim", "linux", answer("yes\n")), true);
+  assert.equal(await lingerEnabled("kim", "linux", answer("no\n")), false);
+  assert.equal(await lingerEnabled("kim", "linux", answer("")), undefined);
+  assert.equal(await lingerEnabled("kim", "linux", async () => { throw new Error("no loginctl"); }), undefined);
+  assert.deepEqual(calls[0], ["loginctl", "show-user", "kim", "--property=Linger", "--value"]);
+  calls.length = 0;
+  assert.equal(await lingerEnabled("kim", "darwin", answer("no")), undefined);
+  assert.equal(await lingerEnabled("kim; rm -rf", "linux", answer("no")), undefined);
+  assert.deepEqual(calls, []);
+});
+
+test("a background start gets the folders of a normal shell, and the status names the log", async () => {
+  const present = (dirs: string[]) => (dir: string) => dirs.includes(dir);
+  const nvm = "/home/kim/.nvm/versions/node/v22.19.0/bin";
+  // systemd: the bare path gains the agent's own Node.js in front and the usual folders that exist.
+  assert.equal(completedPath("/usr/bin:/bin", nvm + "/node", "/home/kim", "linux",
+    present(["/home/kim/.local/bin", "/usr/local/bin", "/snap/bin", "/usr/bin", "/bin", "/usr/sbin"])),
+    nvm + ":/usr/bin:/bin:/home/kim/.local/bin:/usr/local/bin:/snap/bin:/usr/sbin");
+  // launchd: Homebrew is found, also without any path at all.
+  assert.equal(completedPath(undefined, "/opt/homebrew/bin/node", "/Users/kim", "darwin",
+    present(["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"])), "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin");
+  // A complete path from a terminal keeps its order, and nothing is added twice.
+  const shell = nvm + ":/home/kim/.local/bin:/usr/local/bin:/usr/bin:/bin";
+  assert.equal(completedPath(shell, nvm + "/node", "/home/kim", "linux", present(shell.split(":"))), shell);
+  // Windows tasks get the user's own environment.
+  assert.equal(completedPath("C:\\Windows", "C:\\node\\node.exe", "C:\\Users\\Kim", "win32", () => true), "C:\\Windows");
+  assert.equal(completedPath(undefined, "C:\\node\\node.exe", "C:\\Users\\Kim", "win32", () => true), undefined);
+
+  const runner = async (_cmd: string, args: string[]) => ({ stdout: args[1] === "is-active" ? "active\n" : "enabled\n" });
+  const lines = await serviceStatus("linux", "/home/kim", {}, runner, "en");
+  assert.ok(lines.includes("Log:         journalctl --user -u localbridge.service -e"), lines.join(" | "));
+  const stopped = await serviceStatus("linux", "/home/kim", {}, async () => ({ stdout: "" }), "en");
+  assert.equal(stopped.some(line => line.includes("journalctl")), false);
 });

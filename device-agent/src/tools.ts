@@ -8,7 +8,7 @@ import { open as openSkillFile } from "node:fs/promises";
 import { isChangeTool, previewProposal, runChange } from "./file-changes.js";
 import { isPrivateStorage } from "./guard.js";
 import { mkdir, readdir, readFile, stat } from "node:fs/promises";
-import { constants, type BigIntStats } from "node:fs";
+import { constants, existsSync, type BigIntStats } from "node:fs";
 import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
 import { createHash } from "node:crypto";
 import { BUNDLE_TOOLS } from "./read-bundle-input.js";
@@ -22,21 +22,37 @@ import { DOC_EXT, extractText, parserStatus } from "./documents.js";
 import { buildOverview, classifyDocument, type CategoryRule, type OverviewFile } from "./classify.js";
 import { AGENT_VERSION, DEFAULT_PERMISSION_RULES, effectivePermissions, normalizePermissionRules, type PermissionMode, type PermissionRules } from "./permissions.js";
 import { generateLocalPlan } from "./ollama-agent.js";
+import { verlaufConfigDir } from "./verlauf-crypto.js";
 import {
   advanceAgentBlob, cancelAgentBlob, cancelPlanBlob, encryptAgent,
   encryptPlan, runPlanBlob, type PlanRunContext,
 } from "./plan-runner.js";
 export { AGENT_VERSION };
 import {
-  canonicalFolder, err, globToRegExp, guardNewPath, guardPath, intersectAllowedDirs, isGlobPattern, rootsForHealth,
-  isSecretPath, matchNamePattern, redactSecrets, type GuardOptions,
+  canonicalFolder, err, escalatesPrivileges, globToRegExp, guardNewPath, guardPath, intersectAllowedDirs, isGlobPattern, rootsForHealth,
+  isSecretPath, matchNamePattern, namesOutsidePath, namesSecretFile, redactSecrets, type GuardOptions,
 } from "./guard.js";
-import { clamp, extList, parseDate, sha256File, walkFiles } from "./fs-helpers.js";
+import { clamp, extList, parseDate, sha256File, walkFiles, walkNotes } from "./fs-helpers.js";
 
 export {
   globToRegExp, guardNewPath, guardPath, isGlobPattern, isSecretPath,
   matchNamePattern, redactSecrets, type GuardOptions,
 };
+
+// Skill playbooks are optional. OPS_SKILLS_DIR names their folder, with
+// manifest.json inside. VOID_SKILL_PLAYBOOK_DIR is the earlier name of the
+// same setting. Without either, "skills" in the agent's own folder is used
+// (~/.config/localbridge on every platform, or LOCALBRIDGE_CONFIG_DIR), then
+// the folder of the first installation, each only if it holds a manifest.
+// The usual folder permissions still apply.
+function skillRoot(): string | undefined {
+  const configured = process.env.OPS_SKILLS_DIR || process.env.VOID_SKILL_PLAYBOOK_DIR;
+  if (configured) return resolve(configured);
+  return [
+    join(verlaufConfigDir(), "skills"),
+    join(skillHome(), "teamwork_projects", "ai-node", "docs", "skill-playbooks"),
+  ].find(dir => existsSync(join(dir, "manifest.json")));
+}
 
 // Build a trusted namespace from the authenticated device and grant, never
 // from arbitrary client fields. Session-less MCP keeps the account boundary.
@@ -146,7 +162,8 @@ async function runToolInner(tool: string, args: Record<string, unknown>, allowed
   const gn = (path: string) => guardNewPath(dirs, path, guardOpts);
 
   if (tool === "list_skills" || tool === "get_skill" || tool === "search_skills") {
-    const root = resolve(process.env.VOID_SKILL_PLAYBOOK_DIR || join(skillHome(), "teamwork_projects", "ai-node", "docs", "skill-playbooks"));
+    const root = skillRoot();
+    if (!root) throw err("NOT_CONFIGURED", "No skill playbooks are set up on this device. Set OPS_SKILLS_DIR to their folder.");
     const safeRead = async (name: string) => {
       const requested = join(root, name);
       const p = await guardPath(dirs, requested, { system: guardOpts.system, secrets: false });
@@ -287,7 +304,10 @@ async function runToolInner(tool: string, args: Record<string, unknown>, allowed
     const focus = parseFocus(args.focus);
     if (focus && !pattern.trim()) throw err("BAD_ARGS", "focused filename search requires a pattern");
     const limit = clamp(args.limit, 50, 200), offset = clamp(args.offset, 0, 100_000);
-    const { files: all, hiddenSecrets } = await walkFiles(root, { extensions: extList(args.extensions), modifiedAfter: parseDate(args.modifiedAfter), modifiedBefore: parseDate(args.modifiedBefore), includeSecrets: guardOpts.secrets });
+    const walked = await walkFiles(root, { extensions: extList(args.extensions), modifiedAfter: parseDate(args.modifiedAfter), modifiedBefore: parseDate(args.modifiedBefore), includeSecrets: guardOpts.secrets });
+    const { files: all, hiddenSecrets } = walked;
+    // Tell the caller when folders were skipped or the walk stopped early.
+    const notes = walkNotes(walked);
     const hits = all.filter(f => matchNamePattern(pattern, relative(root, f.path)));
     if (focus) {
       // One public read call, no shell or plan. The internal batch guards each
@@ -296,9 +316,9 @@ async function runToolInner(tool: string, args: Record<string, unknown>, allowed
       const files = page.length ? (await runToolInner("read_multiple_files",
         { paths: page.map(f => f.path), focus }, dirs, ctx) as { files: unknown[] }).files : [];
       return { root, pattern, total: hits.length, hiddenSecrets, offset, hits: files,
-        truncated: offset + page.length < hits.length };
+        truncated: offset + page.length < hits.length, ...notes };
     }
-    return { root, pattern, glob: isGlobPattern(pattern), total: hits.length, hiddenSecrets, offset, hits: hits.slice(offset, offset + limit), truncated: offset + limit < hits.length };
+    return { root, pattern, glob: isGlobPattern(pattern), total: hits.length, hiddenSecrets, offset, hits: hits.slice(offset, offset + limit), truncated: offset + limit < hits.length, ...notes };
   }
   if (tool === "search_file_contents" || tool === "search_contents") {
     const root = await gp( String(args.path));
@@ -325,10 +345,14 @@ async function runToolInner(tool: string, args: Record<string, unknown>, allowed
       ctx.localPermissionMode, ctx.searchPlatform]) : "";
     const versions = cache || attempt?.track ? new Map<string, string>() : undefined;
     const limit = clamp(args.limit, 20, 100), offset = clamp(args.offset, 0, 100_000);
-    const { files, hiddenSecrets } = await walkFiles(root, {
+    const walked = await walkFiles(root, {
       parallelStats: true, versions, extensions,
       modifiedAfter: parseDate(args.modifiedAfter), modifiedBefore: parseDate(args.modifiedBefore), includeSecrets: guardOpts.secrets,
     });
+    const { files, hiddenSecrets } = walked;
+    // "truncated" below only covers the pages of hits. These fields say
+    // whether files were left out before any of them was read.
+    const notes = walkNotes(walked);
     const hits: unknown[] = [];
     const errors: unknown[] = [];
     const eligible = files.filter(f => f.size <= 20_000_000);
@@ -381,8 +405,8 @@ async function runToolInner(tool: string, args: Record<string, unknown>, allowed
       }
     }
     if (!errors.length) attempt?.commit(layout, negative, skipped);
-    if (page) return { root, query, scanned, hiddenSecrets, offset, ...page.result(), errors };
-    return { root, query, scanned, total: hits.length, hiddenSecrets, offset, hits: hits.slice(offset, offset + limit), truncated: offset + limit < hits.length, errors };
+    if (page) return { root, query, scanned, hiddenSecrets, offset, ...page.result(), errors, ...notes };
+    return { root, query, scanned, total: hits.length, hiddenSecrets, offset, hits: hits.slice(offset, offset + limit), truncated: offset + limit < hits.length, errors, ...notes };
   }
   if (tool === "create_directory") {
     const target = await gn( String(args.path));
@@ -397,11 +421,12 @@ async function runToolInner(tool: string, args: Record<string, unknown>, allowed
   }
   if (tool === "document_overview") {
     const root = await gp( String(args.path));
-    const { files, hiddenSecrets } = await walkFiles(root, {
+    const walked = await walkFiles(root, {
       extensions: extList(args.extensions) ?? [...DOC_EXT],
       modifiedAfter: parseDate(args.modifiedAfter), modifiedBefore: parseDate(args.modifiedBefore),
       maxFiles: clamp(args.maxFiles, 500, 2000), includeSecrets: guardOpts.secrets,
     });
+    const { files, hiddenSecrets } = walked;
     const overviewFiles: OverviewFile[] = [];
     for (const f of files) {
       const ex = f.size <= 20_000_000 ? await extractText(f.path) : null;
@@ -412,7 +437,7 @@ async function runToolInner(tool: string, args: Record<string, unknown>, allowed
       });
     }
     // Keine Inhalte in der Übersicht: nur Pfade, Kategorien, Gründe.
-    return { root, scanned: files.length, hiddenSecrets, parsers: await parserStatus(), ...buildOverview(overviewFiles, ctx.localDocumentRules) };
+    return { root, scanned: files.length, hiddenSecrets, parsers: await parserStatus(), ...buildOverview(overviewFiles, ctx.localDocumentRules), ...walkNotes(walked) };
   }
   if (tool === "copy_documents") {
     // Zielordner-Kopie mit Manifest; Originale unverändert, kein Überschreiben ohne Flag.
@@ -802,7 +827,6 @@ function taskView(task: Task, offset = 0, limit = 20_000, compact = false) {
     totalChars: combined.length, offset, truncated: task.truncated || offset + limit < combined.length,
   };
 }
-const PRIVILEGE_RE = /(^|[\s;&|()\"'])(?:[^\s;&|()\"']*\/)?(sudo|doas|pkexec|runas)(\s|$|[\"'])/i;
 
 async function listProcesses(args: Record<string, unknown>) {
   const limit = clamp(args.limit, 50, 200);
@@ -1003,17 +1027,12 @@ async function phase3Tool(tool: string, args: Record<string, unknown>, dirs: str
     const command = String(args.command ?? "").trim();
     if (!command) throw err("BAD_ARGS", "command required");
     if (command.length > 10_000) throw err("TOO_LARGE", "command too long");
-    if (PRIVILEGE_RE.test(command)) throw err("FORBIDDEN", "privilege escalation (sudo/doas/pkexec/runas) is blocked");
-    if (!guardOpts.secrets && /(\.env(?!\.(?:example|sample|template)\b)|\.dev\.vars\b|\.envrc\b|\.ssh\/|\.aws\/|\.gnupg\/|id_(?:rsa|ed25519)|\.npmrc|\.netrc|\.(?:pem|key)\b)/i.test(command)) {
+    if (escalatesPrivileges(command)) throw err("FORBIDDEN", "privilege escalation (sudo/doas/pkexec/runas) is blocked");
+    if (!guardOpts.secrets && namesSecretFile(command)) {
       throw err("FORBIDDEN", "secret file access blocked (needs system-bypass + system-secrets grant)");
     }
-    if (!scopes.includes("system-shell")) {
-      const absPaths = command.match(/(?:^|[\s"'])(\/[A-Za-z0-9._~+\/-]+)/g)?.map(x => x.trim().replace(/^["']/, "")) ?? [];
-      const allowedRoots = [...dirs.map(d => resolve(d)), "/usr", "/bin", "/sbin", "/dev/null"];
-      const outside = absPaths.find(path => !allowedRoots.some(root => path === root || path.startsWith(root + "/")));
-      if (outside || /(^|[\s"'])\.\.(?:\/|$)/.test(command)) {
-        throw err("FORBIDDEN", "system path in command requires system-shell grant");
-      }
+    if (!scopes.includes("system-shell") && namesOutsidePath(command, dirs.map(d => resolve(d)))) {
+      throw err("FORBIDDEN", "system path in command requires system-shell grant");
     }
     const cwd = await gp( String(args.cwd ?? dirs[0] ?? ""));
     const timeoutMs = Math.min(120_000, Math.max(1_000, Number(args.timeoutMs ?? 30_000) || 30_000));

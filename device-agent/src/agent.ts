@@ -9,7 +9,7 @@
 import { spawn } from "node:child_process";
 import { constants, existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { access, chmod, cp, mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
-import { homedir, hostname, platform } from "node:os";
+import { homedir, hostname, platform, userInfo } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { Writable } from "node:stream";
@@ -44,8 +44,9 @@ import {
 } from "./login.js";
 import { desktopStartupConsent, startupHandler, startupQuestion } from "./startup-handler.js";
 import { failureText, runningAdvice } from "./guidance.js";
-import { runningSystemdUnit, installService, serviceStatus, uninstallService, windowsInstallIssue, windowsInstallHint } from "./service.js";
-import { doctorReport, doctorExitCode, probeGateway, runDoctor, serviceHealth } from "./doctor.js";
+import { installProxyFetch, proxyFor } from "./proxy.js";
+import { completedPath, runningSystemdUnit, installService, lingerEnabled, serviceStatus, startupNotes, uninstallService, windowsInstallIssue, windowsInstallHint } from "./service.js";
+import { certificateCodes, doctorReport, doctorExitCode, probeGateway, runDoctor, serviceHealth } from "./doctor.js";
 import {
   alreadyRunningText, compareVersions, connectionCheckLines, fetchLatestVersion, localStatus, updateAction, updateNotice,
 } from "./check.js";
@@ -612,6 +613,13 @@ async function connect(gateway: string, cfg: Config, configPath: string,
   }): Promise<void> {
   const entry = previousEntry ?? fileURLToPath(import.meta.url);
   if (!isInteractive()) console.error("[0ps] " + AGENT_VERSION);
+  // An updated agent that resumes and 0ps Connect start here, not in main().
+  installProxyFetch();
+  const proxy = proxyFor(new URL(gateway));
+  if (proxy && !isInteractive()) console.error("[0ps] proxy " + proxy.host);
+  // Started in the background, the agent has a bare search path. See completedPath.
+  const searchPath = completedPath(process.env.PATH, process.execPath, homedir(), platform(), existsSync);
+  if (searchPath !== undefined) process.env.PATH = searchPath;
   // Doppelstart-Schutz: Zwei Agenten für dasselbe Gerät werfen sich
   // gegenseitig aus der Gateway-Verbindung (Schleife ohne Grund).
   const lockPath = join(dirname(configPath), "agent.lock");
@@ -1320,7 +1328,12 @@ async function connect(gateway: string, cfg: Config, configPath: string,
       connState.backoffMs = delay;
       const seconds = Math.max(1, Math.ceil(delay / 1000));
       const code = (e as NodeJS.ErrnoException)?.code;
-      const reason = code === "ENOTFOUND" || code === "EAI_AGAIN" ? tr("Gateway name not resolved", "Gateway-Name nicht auflösbar") :
+      const reason = code === "PROXY_UNREACHABLE" ? tr("Proxy not reachable", "Proxy nicht erreichbar") :
+        code === "PROXY_TIMEOUT" ? tr("Proxy does not answer", "Proxy antwortet nicht") :
+        code === "PROXY_SIGN_IN" ? tr("Proxy asks for a sign-in", "Proxy verlangt eine Anmeldung") :
+        code === "PROXY_REFUSED" ? tr("Proxy refuses the connection", "Proxy lehnt die Verbindung ab") :
+        certificateCodes.has(String(code)) ? tr("Certificate not trusted", "Zertifikat nicht vertrauenswürdig") :
+        code === "ENOTFOUND" || code === "EAI_AGAIN" ? tr("Gateway name not resolved", "Gateway-Name nicht auflösbar") :
         code === "ECONNREFUSED" ? tr("Connection refused", "Verbindung abgelehnt") :
         code === "ETIMEDOUT" || (e as Error)?.message === "websocket handshake timeout" ? tr("Connection timed out", "Zeitüberschreitung") :
         (e as Error)?.message === "WebSocket upgrade rejected" ? tr("WebSocket connection refused", "WebSocket-Verbindung abgelehnt") :
@@ -1484,6 +1497,8 @@ function logoFeedback(action: CliOptions["logoAction"], env = process.env) {
 }
 
 async function main(argv: string[], menuLang?: LangCode): Promise<number> {
+  // Node.js itself does not send fetch through a proxy. See proxy.ts.
+  installProxyFetch();
   let opts: CliOptions;
   try {
     const flag = argv.findIndex(a => a === "--lang" || a.startsWith("--lang="));
@@ -1888,7 +1903,7 @@ async function main(argv: string[], menuLang?: LangCode): Promise<number> {
       lang, nodeVersion: process.version, gateway, paired: Boolean(cfg.token),
       mode: cfg.permissionMode, directoryCount: cfg.allowedDirs.length,
       accessibleDirectories: folders.filter(Boolean).length, rawConfigured,
-      serviceStatus: serviceHealth(serviceLines),
+      serviceStatus: serviceHealth(serviceLines), proxy: !!proxyFor(new URL(gateway)),
     });
     console.log(`0ps doctor • ${AGENT_VERSION}`);
     console.log(doctorReport(checks, lang, process.stdout.columns));
@@ -1974,6 +1989,7 @@ async function main(argv: string[], menuLang?: LangCode): Promise<number> {
       paired: Boolean(cfg.token), deviceName: cfg.name,
       mode: cfg.permissionMode, rawSet: rawPasswordSet(),
       runningPid, runtime: local, updateLine, canUpdate, team:!!updateTeam, localCommand: zeroPsInstalled(),
+      proxy: !!proxyFor(new URL(gateway)),
     }, lang, output)) console.log(line);
     return !gatewayIssue && !session.issue ? 0 : 1;
   }
@@ -2350,6 +2366,11 @@ async function main(argv: string[], menuLang?: LangCode): Promise<number> {
       console.error(okBlock(tr("Autostart configured.", "Autostart eingerichtet."),
         tr("Check the connection", "Verbindung prüfen") + "\nnpx @0ps/mcp check", lang));
       if (!opts.config) console.error(tr("Optional local command", "Optionaler lokaler Befehl") + "\nnpx @0ps/mcp setup");
+      // The entry works today. Say what it depends on later.
+      let user = "";
+      try { user = userInfo().username; } catch { /* no account database entry */ }
+      for (const note of startupNotes({ platform: platform(), nodePath: installSpec.nodePath, linger: await lingerEnabled(user) }, lang === "de" ? "de" : "en"))
+        console.error("\n" + note);
     } else {
       const hint = platform() === "linux" ? tr("Check your systemd user service.", "Prüfe deinen systemd-Benutzerdienst.") :
         platform() === "darwin" ? tr("Check your launchd job.", "Prüfe deinen launchd-Dienst.") :

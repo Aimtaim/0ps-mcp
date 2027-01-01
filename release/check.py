@@ -20,7 +20,7 @@ def stage(directory, source=ROOT):
     dist = source / "dist"
     require(dist.is_dir() and not dist.is_symlink(), "build the agent first")
     modules = {p.stem + ".js" for p in (source / "src").glob("*.ts")}
-    require(len(modules) == 89 and all(re.fullmatch(r"[a-z0-9-]+\.js", m) for m in modules),
+    require(len(modules) == 91 and all(re.fullmatch(r"[a-z0-9-]+\.js", m) for m in modules),
             "unexpected source list")
     require({p.name for p in dist.iterdir()} == modules, "unexpected build output")
     directory.mkdir(mode=0o700)

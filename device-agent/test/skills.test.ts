@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert";
-import { mkdtemp, writeFile, symlink, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, writeFile, symlink, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
@@ -81,4 +81,46 @@ test("skills: symlink escape and oversize file are rejected", async () => {
     await writeFile(join(root, "manifest.json"), JSON.stringify(manifest));
     await assert.rejects(runTool("get_skill", { name: "alpha-skill" }, [root]), code("BAD_ARGS"));
   } finally { await cleanup(root); await rm(outside, { recursive: true, force: true }); }
+});
+
+test("skills: the folder is configurable, and a device without playbooks says so", async () => {
+  const { root, alpha } = await fixture();
+  const empty = await mkdtemp(join(tmpdir(), "lb-skills-none-"));
+  const saved = { home: process.env.HOME, profile: process.env.USERPROFILE, config: process.env.LOCALBRIDGE_CONFIG_DIR };
+  try {
+    // OPS_SKILLS_DIR is the public name and wins over the earlier one.
+    process.env.VOID_SKILL_PLAYBOOK_DIR = join(empty, "missing");
+    process.env.OPS_SKILLS_DIR = root;
+    const got = await runTool("get_skill", { name: "alpha-skill" }, [root]) as { content: string };
+    assert.equal(got.content, alpha);
+
+    // Nothing configured and no folder present: a clear answer, not a missing-file error.
+    delete process.env.OPS_SKILLS_DIR;
+    delete process.env.VOID_SKILL_PLAYBOOK_DIR;
+    process.env.HOME = empty; process.env.USERPROFILE = empty;
+    process.env.LOCALBRIDGE_CONFIG_DIR = join(empty, "config");
+    for (const tool of ["list_skills", "search_skills", "get_skill"]) {
+      await assert.rejects(runTool(tool, { query: "css", name: "alpha-skill" }, [empty]),
+        (e: unknown) => (e as { code?: string }).code === "NOT_CONFIGURED" && /OPS_SKILLS_DIR/.test((e as Error).message) &&
+          !(e as Error).message.includes(empty));
+    }
+
+    // "skills" in the agent's own folder is found without any setting.
+    const beside = join(empty, "config", "skills");
+    await mkdir(beside, { recursive: true });
+    await writeFile(join(beside, "alpha-skill.md"), alpha);
+    await writeFile(join(beside, "manifest.json"), JSON.stringify({ version: 1, skills: [
+      { name: "alpha-skill", sha256: sha(alpha), description: "Webseiten bauen", aliases: ["website"] }] }));
+    const listed = await runTool("list_skills", {}, [beside]) as { skills: { name: string }[] };
+    assert.deepEqual(listed.skills.map(s => s.name), ["alpha-skill"]);
+    assert.equal((await runTool("get_skill", { name: "alpha-skill" }, [beside]) as { content: string }).content, alpha);
+    // The usual folder permissions still apply to it.
+    await assert.rejects(runTool("list_skills", {}, [root]), code("FORBIDDEN"));
+  } finally {
+    delete process.env.OPS_SKILLS_DIR;
+    for (const [key, value] of [["HOME", saved.home], ["USERPROFILE", saved.profile], ["LOCALBRIDGE_CONFIG_DIR", saved.config]] as const)
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    await cleanup(root);
+    await rm(empty, { recursive: true, force: true });
+  }
 });

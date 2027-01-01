@@ -42,6 +42,18 @@ Lass das Terminal offen. Strg+C trennt die Verbindung. Derselbe Startbefehl verb
 
 **Windows** · Falls PowerShell die Datei `npx.ps1` blockiert, nutze `npx.cmd @0ps/mcp`. Du kannst die Ausführungsrichtlinie unverändert lassen. [Hilfe zu Logo, Codes und Windows-Befehlen](#windows-und-macos).
 
+### Hinter einem Proxy verbinden
+
+Lässt dein Netz nur einen Proxy nach aussen, gib seine Adresse vor dem Start an. Der Agent liest `HTTPS_PROXY` und `NO_PROXY` so wie curl und npm.
+
+```sh
+HTTPS_PROXY=http://proxy.example:3128 npx @0ps/mcp
+```
+
+In der Windows PowerShell setzt du zuerst `$env:HTTPS_PROXY = "http://proxy.example:3128"`. Die Verbindung zum Gateway bleibt im Tunnel des Proxys verschlüsselt, und der Agent prüft weiterhin das Zertifikat des Gateways. Untersucht dein Netz den HTTPS-Verkehr, verweise zusätzlich mit `NODE_EXTRA_CA_CERTS` auf die Zertifikatsdatei deiner Organisation. Verlangt der Proxy eine Anmeldung, gehören Benutzername und Passwort in die Adresse. `npx @0ps/mcp check` zeigt, ob das Gateway über den Proxy erreicht wurde. SOCKS-Proxys und die automatische Proxy-Konfiguration (PAC) werden nicht unterstützt.
+
+Der Autostart kennt die Variablen deines Terminals nicht. Lege die Variable deshalb für dein Benutzerkonto an: unter Windows als Benutzer-Umgebungsvariable, unter Linux in `~/.config/environment.d/proxy.conf` mit der Zeile `HTTPS_PROXY=http://proxy.example:3128`, unter macOS nach jedem Neustart mit `launchctl setenv HTTPS_PROXY http://proxy.example:3128`.
+
 ### Live-Protokoll
 
 Nach der Verbindung zeigt der Rahmen die bisherige Verbindungsdauer und offene Anfragen. Im Kopf siehst du, wie viele Aufrufe gerade laufen oder auf einen freien Platz warten. Ein direkt gestarteter Befehl bleibt bis zu seinem tatsächlichen Abschluss aktiv, auch wenn der Chat schon eine Aufgaben-ID erhalten hat. Pro Zeile siehst du die lokale Startzeit, das Werkzeug und den Status. Ab 55 Spalten erscheint die Dauer der Anfrage.
