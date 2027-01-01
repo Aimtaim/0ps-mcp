@@ -26,6 +26,7 @@ The real registry supplies the publisher identity. A local run cannot prove whic
 2. Run the commands above and the agent tests. Keep the public source checkout separate from the internal gateway. Compare archives from both builds byte for byte.
 3. Run the read-only command below in a trusted checkout. The current account must be the sole owner and its verified email must match the project contact. An unavailable profile check stops the release. Older public listings can still show a previous contact.
 4. Only an explicitly authorised maintainer should use the separate upload option documented by the command’s help. It requires the exact package and version, repeats the local checks, validates the account and uses the temporary directory. It checks the public metadata, tags, npm signature and download afterwards. Never retry an interrupted upload until the registry state is known.
+5. npm can ask for a second factor before it accepts the upload. It only asks on a terminal, so start the upload there. The command then hands the terminal to npm for that one step. npm prints the address where you confirm, and the checks afterwards stand in for the upload receipt. Started without a terminal, the command stops and nothing is uploaded.
 
 ~~~sh
 python3 release/publisher.py

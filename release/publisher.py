@@ -22,17 +22,27 @@ NAME = rehearsal.NAME
 EMAIL = "npm@0ps.ch"
 
 
-def npm(directory, *args):
+class SecondFactor(SystemExit):
+    """npm turned a command down until a person confirms a second factor."""
+
+
+def npm(directory, *args, ask=False):
     # Never echo a profile response, token, HTTP header or npm diagnostic.
+    # ask=True gives npm the terminal for this one command. npm asks for a
+    # second factor only there. It prints the address instead of starting a
+    # browser, because the reduced environment has no display to start one.
     result = subprocess.run(
-        ["npm", *args, "--registry=" + REGISTRY, "--fetch-retries=0", "--no-update-notifier"],
+        ["npm", *args, "--registry=" + REGISTRY, "--fetch-retries=0", "--no-update-notifier",
+         *(["--no-browser"] if ask else [])],
         cwd=directory, env={"GIT_CEILING_DIRECTORIES": str(directory.parent),
                             **{k: os.environ[k] for k in ("HOME", "PATH", "LANG") if k in os.environ}},
-        timeout=65, capture_output=True)
+        timeout=600 if ask else 65, capture_output=not ask)
     if result.returncode:
-        reason = " (E403)" if b"E403" in result.stderr else ""
+        if not ask and b"EOTP" in result.stderr + result.stdout:
+            raise SecondFactor("STOP: npm " + args[0] + " needs a second factor")
+        reason = " (E403)" if not ask and b"E403" in result.stderr else ""
         raise SystemExit("STOP: npm " + args[0] + " did not succeed" + reason)
-    return result.stdout.decode().strip()
+    return "" if ask else result.stdout.decode().strip()
 
 
 def read(url, limit):
@@ -140,10 +150,20 @@ def publish(work, confirmation):
     # directory form exercised by the offline rehearsal, outside the checkout.
     require(rehearsal.read_source(package)[1] == files, "package changed since rehearsal")
     print("Starting a single upload. If interrupted, check npm before retrying.", flush=True)
-    receipt = json.loads(npm(package, "publish", ".", "--access=public", "--tag=latest",
-                             "--ignore-scripts", "--no-workspaces", "--json", "--provenance=false"))
-    require(receipt["name"] == NAME and receipt["version"] == VERSION
-            and receipt["integrity"] == verify.SRI, "check the live release before continuing")
+    upload = ("publish", ".", "--access=public", "--tag=latest", "--ignore-scripts",
+              "--no-workspaces", "--provenance=false")
+    try:
+        receipt = json.loads(npm(package, *upload, "--json"))
+        require(receipt["name"] == NAME and receipt["version"] == VERSION
+                and receipt["integrity"] == verify.SRI, "check the live release before continuing")
+    except SecondFactor:
+        # npm turned the attempt down before it took the archive, so the next
+        # one is still a single upload. Only a person at a terminal can confirm
+        # it. Without the receipt, the checks below compare the public version.
+        require(sys.stdin.isatty() and sys.stdout.isatty(),
+                "npm asks for a second factor. Run this command in a terminal")
+        print("npm asks for a second factor and takes over the terminal for the upload.", flush=True)
+        npm(package, *upload, ask=True)
     print("npm accepted the upload. Checking the published version.", flush=True)
     post(package_info(), who, tags)
 

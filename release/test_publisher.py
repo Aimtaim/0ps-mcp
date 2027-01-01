@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import check
 import privacy
@@ -90,6 +90,60 @@ class PublisherTests(unittest.TestCase):
                 self.assertRaises(SystemExit):
             p.publish(Path("."), self.confirm)
         self.assertEqual(npm.call_count, 3)
+
+    def upload(self, terminal, replies):
+        with patch.object(check, "preflight", return_value=(Path("isolated"), {})), \
+                patch.object(p, "package_info", return_value=self.meta), \
+                patch.object(p.rehearsal, "read_source", return_value=(p.VERSION, {})), \
+                patch.object(p.sys, "stdin", Mock(isatty=lambda: terminal)), \
+                patch.object(p.sys.stdout, "isatty", lambda: terminal, create=True), \
+                patch.object(p, "npm", side_effect=replies) as npm, patch.object(p, "post") as post:
+            try:
+                p.publish(Path("."), self.confirm)
+            finally:
+                self.calls, self.checked = npm.call_args_list, post.call_count
+
+    def test_second_factor_stops_without_a_terminal(self):
+        replies = ["undefined", self.who, p.EMAIL + " (verified)", p.SecondFactor("EOTP")]
+        with self.assertRaisesRegex(SystemExit, "terminal"):
+            self.upload(False, replies)
+        self.assertEqual((len(self.calls), self.checked), (4, 0))
+
+    def test_second_factor_hands_the_same_upload_to_the_terminal_once(self):
+        replies = ["undefined", self.who, p.EMAIL + " (verified)", p.SecondFactor("EOTP")]
+        self.upload(True, replies + [""])
+        first, second = self.calls[3:]
+        self.assertEqual(first.args[-1], "--json")
+        self.assertEqual(second.args, first.args[:-1])
+        self.assertEqual((first.kwargs, second.kwargs), ({}, {"ask": True}))
+        self.assertEqual(self.checked, 1)
+        # What npm decides in the terminal is final. Nothing is tried a third time.
+        with self.assertRaisesRegex(SystemExit, "did not succeed"):
+            self.upload(True, replies + [SystemExit("STOP: npm publish did not succeed")])
+        self.assertEqual((len(self.calls), self.checked), (5, 0))
+
+    def test_npm_reports_a_second_factor_and_shares_the_terminal_only_on_request(self):
+        def run(code, err=b"", out=b""):
+            return patch.object(p.subprocess, "run", return_value=Mock(returncode=code, stderr=err, stdout=out))
+        for err, out in ((b"npm error code EOTP", b""), (b"", b'{"error":{"code":"EOTP"}}')):
+            with run(1, err, out) as started, self.assertRaises(p.SecondFactor):
+                p.npm(Path("."), "publish", ".")
+            self.assertTrue(started.call_args.kwargs["capture_output"])
+            self.assertNotIn("--no-browser", started.call_args.args[0])
+        with run(1, b"npm error code E403"), self.assertRaisesRegex(SystemExit, r"\(E403\)$") as stop:
+            p.npm(Path("."), "profile", "get", "email")
+        self.assertNotIsInstance(stop.exception, p.SecondFactor)
+        with run(0, out=b" name \n"):
+            self.assertEqual(p.npm(Path("."), "whoami"), "name")
+        with run(0) as started:
+            self.assertEqual(p.npm(Path("."), "publish", ".", ask=True), "")
+        options = started.call_args.kwargs
+        self.assertEqual((options["capture_output"], options["timeout"]), (False, 600))
+        self.assertEqual(started.call_args.args[0][-1], "--no-browser")
+        self.assertLessEqual(set(options["env"]), {"GIT_CEILING_DIRECTORIES", "HOME", "PATH", "LANG"})
+        with run(1, None, None), self.assertRaisesRegex(SystemExit, "did not succeed$") as stop:
+            p.npm(Path("."), "publish", ".", ask=True)
+        self.assertNotIsInstance(stop.exception, p.SecondFactor)
 
 
 class FileTests(unittest.TestCase):
