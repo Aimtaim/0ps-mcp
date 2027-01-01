@@ -3,11 +3,13 @@ from contextlib import redirect_stdout
 from io import StringIO
 import json
 from pathlib import Path
+import shlex
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
 
 import check
+import confirm
 import privacy
 import publisher as p
 
@@ -123,27 +125,67 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual((len(self.calls), self.checked), (5, 0))
 
     def test_npm_reports_a_second_factor_and_shares_the_terminal_only_on_request(self):
-        def run(code, err=b"", out=b""):
-            return patch.object(p.subprocess, "run", return_value=Mock(returncode=code, stderr=err, stdout=out))
+        def run(code, err=b"", out=b"", effect=None):
+            return patch.object(p.subprocess, "run", side_effect=effect,
+                                return_value=Mock(returncode=code, stderr=err, stdout=out))
         for err, out in ((b"npm error code EOTP", b""), (b"", b'{"error":{"code":"EOTP"}}')):
             with run(1, err, out) as started, self.assertRaises(p.SecondFactor):
                 p.npm(Path("."), "publish", ".")
-            self.assertTrue(started.call_args.kwargs["capture_output"])
-            self.assertNotIn("--no-browser", started.call_args.args[0])
+            options = started.call_args.kwargs
+            self.assertEqual((options["capture_output"], options["timeout"]), (True, 65))
+            self.assertLessEqual(set(options["env"]), {"GIT_CEILING_DIRECTORIES", "HOME", "PATH", "LANG"})
         with run(1, b"npm error code E403"), self.assertRaisesRegex(SystemExit, r"\(E403\)$") as stop:
             p.npm(Path("."), "profile", "get", "email")
         self.assertNotIsInstance(stop.exception, p.SecondFactor)
         with run(0, out=b" name \n"):
             self.assertEqual(p.npm(Path("."), "whoami"), "name")
-        with run(0) as started:
+
+        # On request npm owns the terminal, and the browser command it would
+        # start is the helper. Its folder is gone when the command returns.
+        found = {}
+
+        def terminal(command, **options):
+            folder = Path(options["env"]["PATH"].split(p.os.pathsep)[0])
+            found.update(options=options, command=command, folder=folder,
+                         scripts={item.name: item.read_text() for item in folder.iterdir()},
+                         modes={item.stat().st_mode & 0o777 for item in folder.iterdir()})
+            return Mock(returncode=found.get("code", 0))
+        with patch.dict(p.os.environ, {"PATH": "/usr/bin", "npm_config_otp": "1"}), run(0, effect=terminal):
             self.assertEqual(p.npm(Path("."), "publish", ".", ask=True), "")
-        options = started.call_args.kwargs
-        self.assertEqual((options["capture_output"], options["timeout"]), (False, 600))
-        self.assertEqual(started.call_args.args[0][-1], "--no-browser")
+        options = found["options"]
+        self.assertNotIn("capture_output", options)
+        self.assertEqual(options["timeout"], 600)
+        self.assertEqual(options["env"]["PATH"].split(p.os.pathsep)[1:], ["/usr/bin"])
         self.assertLessEqual(set(options["env"]), {"GIT_CEILING_DIRECTORIES", "HOME", "PATH", "LANG"})
-        with run(1, None, None), self.assertRaisesRegex(SystemExit, "did not succeed$") as stop:
+        self.assertFalse([arg for arg in found["command"] if "browser" in arg])
+        self.assertEqual((sorted(found["scripts"]), found["modes"]), (["open", "xdg-open"], {0o700}))
+        line = found["scripts"]["xdg-open"].splitlines()
+        helper = shlex.split(line[1])
+        self.assertEqual((line[0], helper[0], helper[2:4], helper[5:]),
+                         ("#!/bin/sh", "exec", ["-I", "-B"], [p.CONFIRM, "$1"]))
+        self.assertEqual(Path(helper[4]), Path(confirm.__file__).resolve())
+        self.assertFalse(found["folder"].exists())
+        found["code"] = 1
+        with run(0, effect=terminal), self.assertRaisesRegex(SystemExit, "did not succeed$") as stop:
             p.npm(Path("."), "publish", ".", ask=True)
         self.assertNotIsInstance(stop.exception, p.SecondFactor)
+        self.assertFalse(found["folder"].exists())
+
+    def test_helper_shows_only_an_address_of_the_expected_site(self):
+        address = p.CONFIRM + "auth/cli/0b1e6a52-7c1f-4f0a-9d3e-5a2b8c4d6e7f"
+        with TemporaryDirectory() as temp:
+            screen = Path(temp) / "screen"
+            self.assertEqual(confirm.main([p.CONFIRM, address], str(screen)), 0)
+            self.assertEqual(screen.read_text().count(address + "\n"), 1)
+            screen.unlink()
+            for args in ([address], [p.CONFIRM, address, "extra"],
+                         [p.CONFIRM, "https://example.invalid/auth/cli/1"],
+                         [p.CONFIRM, address + "\x1b[2J"], [p.CONFIRM, address + " x"],
+                         [p.CONFIRM, address + "\n"], [p.CONFIRM, p.CONFIRM + "a" * 400],
+                         ["", "file:///etc/hostname"]):
+                with self.subTest(args=args[-1][-12:]):
+                    self.assertEqual(confirm.main(args, str(screen)), 2)
+                    self.assertFalse(screen.exists())
 
 
 class FileTests(unittest.TestCase):

@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -20,6 +21,7 @@ PACKAGE = REGISTRY + "@0ps%2fmcp"
 VERSION = verify.VERSION
 NAME = rehearsal.NAME
 EMAIL = "npm@0ps.ch"
+CONFIRM = "https://www.npmjs.com/"
 
 
 class SecondFactor(SystemExit):
@@ -28,21 +30,33 @@ class SecondFactor(SystemExit):
 
 def npm(directory, *args, ask=False):
     # Never echo a profile response, token, HTTP header or npm diagnostic.
-    # ask=True gives npm the terminal for this one command. npm asks for a
-    # second factor only there. It prints the address instead of starting a
-    # browser, because the reduced environment has no display to start one.
-    result = subprocess.run(
-        ["npm", *args, "--registry=" + REGISTRY, "--fetch-retries=0", "--no-update-notifier",
-         *(["--no-browser"] if ask else [])],
-        cwd=directory, env={"GIT_CEILING_DIRECTORIES": str(directory.parent),
-                            **{k: os.environ[k] for k in ("HOME", "PATH", "LANG") if k in os.environ}},
-        timeout=600 if ask else 65, capture_output=not ask)
+    command = ["npm", *args, "--registry=" + REGISTRY, "--fetch-retries=0", "--no-update-notifier"]
+    env = {"GIT_CEILING_DIRECTORIES": str(directory.parent),
+           **{k: os.environ[k] for k in ("HOME", "PATH", "LANG") if k in os.environ}}
+    if not ask:
+        result = subprocess.run(command, cwd=directory, env=env, timeout=65, capture_output=True)
+        if result.returncode:
+            if b"EOTP" in result.stderr + result.stdout:
+                raise SecondFactor("STOP: npm " + args[0] + " needs a second factor")
+            reason = " (E403)" if b"E403" in result.stderr else ""
+            raise SystemExit("STOP: npm " + args[0] + " did not succeed" + reason)
+        return result.stdout.decode().strip()
+    # npm gets the terminal for this one command. It asks for a second factor
+    # only there. It prints the address to confirm with the identifier hidden
+    # and offers to start the system's browser command. npm 11 ignores a
+    # configured browser, so that command is replaced on the search path:
+    # confirm.py shows the address on the terminal and needs no display.
+    helper = [sys.executable, "-I", "-B", str(Path(__file__).resolve().with_name("confirm.py")), CONFIRM]
+    with tempfile.TemporaryDirectory(prefix="ops-confirm-") as folder:
+        for name in ("xdg-open", "open"):
+            stand_in = Path(folder) / name
+            stand_in.write_text("#!/bin/sh\nexec " + shlex.join(helper) + ' "$1"\n', encoding="utf-8")
+            stand_in.chmod(0o700)
+        env["PATH"] = folder + os.pathsep + env.get("PATH", "")
+        result = subprocess.run(command, cwd=directory, env=env, timeout=600)
     if result.returncode:
-        if not ask and b"EOTP" in result.stderr + result.stdout:
-            raise SecondFactor("STOP: npm " + args[0] + " needs a second factor")
-        reason = " (E403)" if not ask and b"E403" in result.stderr else ""
-        raise SystemExit("STOP: npm " + args[0] + " did not succeed" + reason)
-    return "" if ask else result.stdout.decode().strip()
+        raise SystemExit("STOP: npm " + args[0] + " did not succeed")
+    return ""
 
 
 def read(url, limit):
@@ -162,7 +176,9 @@ def publish(work, confirmation):
         # it. Without the receipt, the checks below compare the public version.
         require(sys.stdin.isatty() and sys.stdout.isatty(),
                 "npm asks for a second factor. Run this command in a terminal")
-        print("npm asks for a second factor and takes over the terminal for the upload.", flush=True)
+        print("npm asks for a second factor and takes over the terminal for the upload.\n"
+              "Press ENTER when npm offers to open the browser. The address to confirm appears then.",
+              flush=True)
         npm(package, *upload, ask=True)
     print("npm accepted the upload. Checking the published version.", flush=True)
     post(package_info(), who, tags)
