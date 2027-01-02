@@ -7,6 +7,7 @@ import { homedir } from "node:os";
 import { dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 import { isSecretPath } from "./guard.js";
 import { permissionDecision, type PermissionMode, type PermissionRules } from "./permissions.js";
+import { withChangeLock } from "./change-lock.js";
 
 type Args = Record<string, unknown>;
 export interface TeamContext {
@@ -198,10 +199,14 @@ async function changeFile(path: string, op: string, input: Args, check: () => vo
       await handle.writeFile(next);
       if (existing) await handle.chmod(existing.mode & 0o777);
     } finally { await handle.close(); }
-    if (existing) await current();
-    check();
-    if (existing) await rename(tmp, path);
-    else await link(tmp, path);
+    // Share the final commit queue with the owner's changes and restores, so
+    // a hash checked here or there stays true until its file is published.
+    await withChangeLock(async () => {
+      if (existing) await current();
+      check();
+      if (existing) await rename(tmp, path);
+      else await link(tmp, path);
+    });
   } finally { await unlink(tmp).catch(() => undefined); }
   return { path: input.path, bytes: next.length, sha256: digest(next),
     overwritten: !!existing && !append, appended: append };
