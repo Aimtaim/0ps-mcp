@@ -2,7 +2,7 @@
 
 **English** · [Deutsch](SECURITY.de.md)
 
-This guide covers the 0ps device agent (`@0ps/mcp@0.4.75`). The [package comparison](README.md) shows whether the published files match your local build. To understand what the agent can access, you also need to review your device settings.
+This guide covers the 0ps device agent (`@0ps/mcp@0.4.76`). The [package comparison](README.md) shows whether the published files match your local build. To understand what the agent can access, you also need to review your device settings.
 
 ## Before you grant access
 
@@ -26,6 +26,8 @@ This guide covers the 0ps device agent (`@0ps/mcp@0.4.75`). The [package compari
 | `custom` | You set separate rules for reading, writing and shell access. |
 | `folder-bypass` | Permitted actions can run without individual confirmation. File tools still check folder boundaries. |
 | `system-bypass` | Additional system permissions can allow access outside the approved folders. Certain sensitive files require a separate permission. |
+
+**The device checks each request itself.** The gateway sends the permissions and the mode it has stored for the device with every request. The agent checks that these permissions cover what the request is for: reading, changing or a command. If a request names a different mode from the one the device is running in, the stricter of the two applies. Access outside the approved folders requires `system-bypass` both on the device and in the request.
 
 **Use shell access with care.** An approved command starts processes with the permissions of your local user account. Checks on the working directory and command input provide no operating system isolation. If you only need to read files, leave shell access disabled. Some requests can also start local utilities such as Git, PDF tools or optical character recognition (OCR) software.
 

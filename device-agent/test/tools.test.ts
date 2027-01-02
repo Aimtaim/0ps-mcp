@@ -55,6 +55,17 @@ test("local roots and gateway grants each narrow folder access, including metada
     { code: "FORBIDDEN" });
   await runTool("list_directory", { path: other, allowedDirs: [] }, [project],
     { permissionMode: "system-bypass", scopes: ["system-read"] });
+  // A connected device runs in a mode of its own. Beyond the allowed folders only if both agree.
+  await runTool("list_directory", { path: other, allowedDirs: [] }, [project],
+    { permissionMode: "system-bypass", localPermissionMode: "system-bypass", scopes: ["system-read"] });
+  for (const modes of [
+    { permissionMode: "system-bypass", localPermissionMode: "ask" },
+    { permissionMode: "system-bypass", localPermissionMode: "folder-bypass" },
+    { permissionMode: "ask", localPermissionMode: "system-bypass" },
+  ] as const) {
+    await assert.rejects(runTool("list_directory", { path: other, allowedDirs: [] }, [project],
+      { ...modes, scopes: ["system-read"] }), { code: "FORBIDDEN" });
+  }
 });
 
 test("a folder grant cannot follow links outside local roots or redirect a pending approval", async t => {
@@ -101,6 +112,10 @@ test("names-only listings keep pagination, grant boundaries and hidden counts", 
     { permissionMode: "system-bypass", scopes: ["system-secrets"] }) as typeof full;
   assert.deepStrictEqual(elevated.entries.map(e => e.name),
     [".env", ".env.example", ".ssh", "B.txt", "Docs", "a.txt", "ä.txt"]);
+  // Secret names stay hidden on a device that does not run in system-bypass itself.
+  const held = await runTool("list_directory", { path: project, namesOnly: true }, [project],
+    { permissionMode: "system-bypass", localPermissionMode: "ask", scopes: ["read", "system-secrets"] }) as typeof full;
+  assert.deepStrictEqual(held.entries.map(e => e.name), full.entries.map(e => e.name));
 });
 
 test("names-only listings preserve link types without allowing traversal", async t => {

@@ -19,7 +19,7 @@
 import { generateLocalPlan } from "./ollama-agent.js";
 import { namesSecretFile } from "./guard.js";
 import {
-  DEFAULT_PERMISSION_RULES, permissionDecision, toolCategory,
+  DEFAULT_PERMISSION_RULES, grantCovers, strictestDecision, systemModeActive, toolCategory,
   type PermissionMode, type PermissionRules,
 } from "./permissions.js";
 import {
@@ -63,7 +63,10 @@ export interface PlanRunContext {
   allowedDirs: string[];
   /** Grant-Scopes vom Gateway; undefined = lokaler Direktaufruf. */
   scopes?: string[];
+  /** The mode the call names: the one the gateway has stored for the device. */
   permissionMode?: PermissionMode;
+  /** The mode the device runs in. Where both are given, the stricter one decides. */
+  localPermissionMode?: PermissionMode;
   permissionRules?: PermissionRules;
   /** Lokale Bestätigung (Modus "ask"/eigene Regeln), pro Schritt. */
   confirmTool?: (
@@ -147,18 +150,15 @@ export function validatePlanSteps(
 async function checkStepAllowed(
   step: PlanStep, ctx: PlanRunContext,
 ): Promise<string | undefined> {
+  // The call names a mode, and the device runs in one. A step is held to both.
   const mode = ctx.permissionMode ?? "ask";
   const category = toolCategory(step.tool);
-  if (ctx.scopes) {
-    const ok = ctx.scopes.includes(category) ||
-      (mode === "system-bypass" &&
-        ctx.scopes.includes(`system-${category}`));
-    if (!ok) {
-      throw err("FORBIDDEN", `no ${category} grant for device`);
-    }
+  if (ctx.scopes && !grantCovers(ctx.scopes, step.tool,
+      systemModeActive(ctx.localPermissionMode, mode))) {
+    throw err("FORBIDDEN", `no ${category} grant for device`);
   }
-  const decision = permissionDecision(
-    mode, ctx.permissionRules ?? DEFAULT_PERMISSION_RULES, step.tool);
+  const decision = strictestDecision([mode, ctx.localPermissionMode],
+    ctx.permissionRules ?? DEFAULT_PERMISSION_RULES, step.tool);
   if (decision.action === "deny") {
     throw err("PERMISSION_DENIED",
       `${decision.reason}: ${step.tool} abgelehnt`);

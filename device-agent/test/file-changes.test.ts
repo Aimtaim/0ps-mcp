@@ -99,6 +99,29 @@ test("no hidden client opt-in, no journal access via tools and fail closed when 
   assert.equal(await readFile(path,"utf8"),"private");
 });
 
+test("a plan run through the tool runner is held to the mode of the device", async t=>{
+  const {docs,path,call}=await fixture(t);
+  await writeFile(path,"before");
+  const enc=await call("plan_encrypt",{title:"Modes",approvalMode:"once",steps:[
+    {tool:"write_file",args:{path,content:"after",overwrite:true}},
+  ]});
+  const asked:string[]=[];
+  const run=(modes:ToolContext)=>call("plan_run",{blob:enc.blob,approvalMode:"once",planApproved:true,currentStep:0,
+    grantScopes:["read","write"],allowedDirs:[docs]},
+    {confirmTool:async tool=>{asked.push(tool);return false;},...modes});
+  // The call names a mode without questions. A device that asks still asks, and the no stands.
+  assert.equal((await run({permissionMode:"folder-bypass",localPermissionMode:"ask"})).status,"failed");
+  assert.deepEqual(asked,["write_file"]);
+  // A device that only reads refuses without a question.
+  assert.equal((await run({permissionMode:"folder-bypass",localPermissionMode:"read-only"})).status,"failed");
+  assert.deepEqual(asked,["write_file"]);
+  assert.equal(await readFile(path,"utf8"),"before");
+  // Device and call agree on a mode without questions.
+  assert.equal((await run({permissionMode:"folder-bypass",localPermissionMode:"folder-bypass"})).status,"completed");
+  assert.deepEqual(asked,["write_file"]);
+  assert.equal(await readFile(path,"utf8"),"after");
+});
+
 test("plan confirmations use actual preview, restore group requires local approval and matches desktop code", async t=>{
   const {docs,path,call,recover}=await fixture(t);
   const enc=await call("plan_encrypt",{title:"Example",approvalMode:"once",steps:[

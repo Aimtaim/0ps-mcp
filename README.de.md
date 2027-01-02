@@ -6,7 +6,7 @@
 
 Mit 0ps gibst du einem KI-Chat Zugriff auf ausgewählte Ordner deines Rechners. Hier kannst du den lokalen Agenten prüfen und mit dem veröffentlichten npm-Paket vergleichen, bevor du ein Gerät verbindest.
 
-[Quellcode](device-agent/src/) · [Berechtigungen und Datenfluss](SECURITY.de.md) · [Bedienung](docs/CLI.de.md) · [@0ps/mcp 0.4.75 auf npm](https://www.npmjs.com/package/@0ps/mcp/v/0.4.75) · [Apache-2.0](LICENSE)
+[Quellcode](device-agent/src/) · [Berechtigungen und Datenfluss](SECURITY.de.md) · [Bedienung](docs/CLI.de.md) · [@0ps/mcp 0.4.76 auf npm](https://www.npmjs.com/package/@0ps/mcp/v/0.4.76) · [Apache-2.0](LICENSE)
 
 ## 0ps im Terminal
 
@@ -34,7 +34,7 @@ Wenn du etwa um den Inhalt einer Datei bittest, empfängt der Agent den Auftrag 
 
 ## Stimmt der Quellcode mit npm überein?
 
-Nutze für die Prüfung einen frischen Checkout von Version 0.4.75. Für die Version aus den Videos findest du [Quellcode und Prüfskript unter dem Tag v0.4.68](https://github.com/Aimtaim/0ps-mcp/tree/v0.4.68).
+Nutze für die Prüfung einen frischen Checkout von Version 0.4.76. Für die Version aus den Videos findest du [Quellcode und Prüfskript unter dem Tag v0.4.68](https://github.com/Aimtaim/0ps-mcp/tree/v0.4.68).
 
 Getestet wurde mit Node.js 22.19.0, npm 11.6.0 und Python 3. Ein 0ps-Konto ist dafür nicht erforderlich. Lies zuerst [package.json](device-agent/package.json), [package-lock.json](device-agent/package-lock.json) und [verify.py](verify.py).
 
@@ -42,16 +42,16 @@ Führe im Stammverzeichnis des Repositorys folgende Befehle aus.
 
 ```sh
 npm ci --prefix device-agent --ignore-scripts --no-audit --no-fund
-npm pack --ignore-scripts --registry=https://registry.npmjs.org/ @0ps/mcp@0.4.75
-python3 verify.py 0ps-mcp-0.4.75.tgz
+npm pack --ignore-scripts --registry=https://registry.npmjs.org/ @0ps/mcp@0.4.76
+python3 verify.py 0ps-mcp-0.4.76.tgz
 ```
 
 Unter Windows kannst du `npm.cmd` und `py -3` verwenden. Der Vergleich prüft die SHA-512-Prüfsumme des Archivs, kompiliert die Quellen in ein leeres temporäres Verzeichnis und vergleicht jede der 91 JavaScript-Dateien sowie `package.json`, `README.md` und `LICENSE` byteweise. Ein Unterschied beendet die Prüfung mit einem Fehler. Der Agent wird dabei nicht gestartet.
 
-Die erwartete Prüfsumme kannst du unabhängig im Feld `dist.integrity` der [npm-Metadaten](https://registry.npmjs.org/@0ps%2Fmcp/0.4.75) nachsehen.
+Die erwartete Prüfsumme kannst du unabhängig im Feld `dist.integrity` der [npm-Metadaten](https://registry.npmjs.org/@0ps%2Fmcp/0.4.76) nachsehen.
 
 ```text
-sha512-pnog8els5f839dcmAjus++7Ks7w0tLW2f4+NKZvnIjhy9idPlvyBIaoA4C05gbIKMhWT7Sb7rMeNRCCKA23Rug==
+sha512-gg9yIXH2XX0Dh0M03AmZzbBmDwOamXKdrLTdqEksT0IpAxd7zaWdySsZVjA2DOGHQ7c59sYrQnMTKBBdv6iK9A==
 ```
 
 Die Übereinstimmung gilt für die Inhalte dieses einen npm-Pakets. Die Prüfung bewertet weder die separat installierten Abhängigkeiten noch das Verhalten des gehosteten Gateways. Sie ersetzt keine Sicherheitsprüfung. Neuere Versionen müssen getrennt verglichen werden.

@@ -98,6 +98,45 @@ test("plan-raw: erstellen, freigeben, ausfuehren, Output nur im Blob", async () 
   });
 });
 
+test("plan-raw: a step is held to the mode of the device as well as to the mode of the call", async () => {
+  await withPassword(async () => {
+    const enc = await encryptPlan({
+      title: "Modes", approvalMode: "once",
+      steps: [{ title: "Run", tool: "execute_command", args: { command: "printf x", cwd: "/docs" } }],
+    }, ALLOWED);
+    const run = async (extra: Partial<PlanRunContext>) => {
+      const calls: string[] = [], asked: string[] = [];
+      const out = await runPlanBlob(
+        { blob: enc.blob, approvalMode: "once", planApproved: true, approvedSteps: [], currentStep: 0 },
+        ctx(calls, { confirmTool: async tool => { asked.push(tool); return false; }, ...extra }));
+      return { status: out.status, code: decrypt(PW, out.blob).steps[0].errorCode, calls, asked };
+    };
+    const stopped = (code: string, asked: string[] = []) => ({ status: "failed", code, calls: [], asked });
+    const ran = { status: "completed", code: undefined, calls: ["execute_command"], asked: [] };
+    // The call names a mode without questions, the device asks: the step asks, in either order.
+    assert.deepEqual(await run({ permissionMode: "folder-bypass", localPermissionMode: "ask" }),
+      stopped("PERMISSION_REQUIRED", ["execute_command"]));
+    assert.deepEqual(await run({ permissionMode: "ask", localPermissionMode: "folder-bypass" }),
+      stopped("PERMISSION_REQUIRED", ["execute_command"]));
+    // A device that only reads refuses the step, whatever the call names, and asks nothing.
+    assert.deepEqual(await run({ permissionMode: "folder-bypass", localPermissionMode: "read-only" }),
+      stopped("PERMISSION_DENIED"));
+    assert.deepEqual(await run({ permissionMode: "read-only", localPermissionMode: "system-bypass" }),
+      stopped("PERMISSION_DENIED"));
+    // Both without questions, or a direct local run that knows one mode only: as before.
+    assert.deepEqual(await run({ permissionMode: "folder-bypass", localPermissionMode: "folder-bypass" }), ran);
+    assert.deepEqual(await run({ permissionMode: "folder-bypass" }), ran);
+    // A right for the whole system counts only if the device and the call are both in system-bypass.
+    const system = { scopes: ["read", "system-shell"] };
+    assert.deepEqual(await run({ ...system, permissionMode: "system-bypass", localPermissionMode: "system-bypass" }), ran);
+    assert.deepEqual(await run({ ...system, permissionMode: "system-bypass" }), ran);
+    assert.deepEqual(await run({ ...system, permissionMode: "system-bypass", localPermissionMode: "folder-bypass" }),
+      stopped("FORBIDDEN"));
+    assert.deepEqual(await run({ ...system, permissionMode: "folder-bypass", localPermissionMode: "system-bypass" }),
+      stopped("FORBIDDEN"));
+  });
+});
+
 test("plan-raw: per-step stoppt vor jedem Schritt", async () => {
   await withPassword(async () => {
     const enc = await encryptPlan({
