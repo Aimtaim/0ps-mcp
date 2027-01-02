@@ -73,9 +73,9 @@ import {
 import { createToolScheduler, writeKeysFor } from "./scheduler.js";
 import { runTeamFile, teamWriteKeys } from "./team-io.js";
 import {
-  AGENT_VERSION, DEFAULT_PERMISSION_RULES, describeAction, normalizePermissionMode,
-  normalizePermissionRules, permissionDecision, permissionModeLabel,
-  scopesForMode, type PermissionMode, type PermissionRules,
+  AGENT_VERSION, DEFAULT_PERMISSION_RULES, describeAction, grantCovers, knownToolName,
+  normalizePermissionMode, normalizePermissionRules, permissionDecision, permissionModeLabel,
+  scopesForMode, strictestDecision, systemModeActive, type PermissionMode, type PermissionRules,
 } from "./permissions.js";
 import { nextBackoffMs, reconnectDelayMs, startHeartbeat, wsConnect } from "./ws.js";
 import { applyBind, bindTargets, BindError, validateBindUrl, type BindTarget } from "./bind.js";
@@ -1189,7 +1189,10 @@ async function connect(gateway: string, cfg: Config, configPath: string,
             let observed = false;
             try {
               const initialMode = mode;
-              const decision = permissionDecision(mode, rules, tool);
+              // The call names the mode the gateway has stored for this device. Where it
+              // differs from the mode the device runs in, the stricter of the two decides.
+              const named = normalizePermissionMode(args.permissionMode);
+              const decision = strictestDecision([mode, named], rules, tool);
               const mutable = decision.category !== "read" || tool === "plan_run" || tool === "agent_advance";
               const ensureCurrent = () => {
                 if (mutable && (!current() || stopping || mode !== initialMode)) {
@@ -1197,6 +1200,12 @@ async function connect(gateway: string, cfg: Config, configPath: string,
                 }
               };
               ensureCurrent();
+              // The gateway checks the grant before it forwards a call. The device holds a
+              // catalogue tool to the grant as well, before anything is asked or run.
+              const granted = Array.isArray(args.grantScopes) ? args.grantScopes.map(String) : cfg.scopes;
+              if (granted && knownToolName(tool) && !grantCovers(granted, tool, systemModeActive(mode, named))) {
+                throw Object.assign(new Error(`no ${decision.category} grant for device`), { code: "FORBIDDEN" });
+              }
               if (decision.action === "deny") {
                 throw Object.assign(new Error(`${decision.reason}: ${tool} abgelehnt`), { code: "PERMISSION_DENIED" });
               }
@@ -1213,7 +1222,7 @@ async function connect(gateway: string, cfg: Config, configPath: string,
                 confirmation: isChangeTool(tool) && decision.action === "ask" ? decision.reason : undefined,
                 changeActive: () => current() && mode === initialMode,
                 localPermissionMode: mode,
-                permissionMode: normalizePermissionMode(args.permissionMode) ?? mode,
+                permissionMode: named ?? mode,
                 permissionRules: rules, scopes: Array.isArray(args.grantScopes) ? args.grantScopes.map(String) : cfg.scopes,
                 confirmTool: (stepTool, stepArgs, reason) =>
                   confirmSerialized(stepTool, stepArgs, reason),

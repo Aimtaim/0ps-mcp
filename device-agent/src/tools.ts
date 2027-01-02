@@ -20,7 +20,7 @@ import { contextPage, selectContext } from "./scope.js";
 import { fingerprint, parseFocus, type SearchMissCache } from "./context.js";
 import { DOC_EXT, extractText, parserStatus } from "./documents.js";
 import { buildOverview, classifyDocument, type CategoryRule, type OverviewFile } from "./classify.js";
-import { AGENT_VERSION, DEFAULT_PERMISSION_RULES, effectivePermissions, normalizePermissionRules, type PermissionMode, type PermissionRules } from "./permissions.js";
+import { AGENT_VERSION, DEFAULT_PERMISSION_RULES, effectivePermissions, normalizePermissionRules, systemModeActive, type PermissionMode, type PermissionRules } from "./permissions.js";
 import { generateLocalPlan } from "./ollama-agent.js";
 import { verlaufConfigDir } from "./verlauf-crypto.js";
 import {
@@ -111,9 +111,11 @@ async function runToolInner(tool: string, args: Record<string, unknown>, allowed
   const scopes = ctx.scopes ?? [];
   const category = ["execute_command","cancel_task"].includes(tool) ? "shell"
     : ["create_directory","copy_file","copy_documents","write_file","edit_file","move_file","delete_file"].includes(tool) ? "write" : "read";
+  // Beyond the allowed folders only if the device runs in system-bypass and the call names it too.
+  const system = systemModeActive(ctx.localPermissionMode, ctx.permissionMode);
   const guardOpts: GuardOptions = {
-    system: ctx.permissionMode === "system-bypass" && scopes.includes(`system-${category}`),
-    secrets: ctx.permissionMode === "system-bypass" && scopes.includes("system-secrets"),
+    system: system && scopes.includes(`system-${category}`),
+    secrets: system && scopes.includes("system-secrets"),
   };
   // Internes Gateway-Tool (nicht im MCP-Katalog, kein Planschritt):
   // erzeugt nur einen Plan per lokalem Ollama, fuehrt nichts aus.
@@ -135,6 +137,7 @@ async function runToolInner(tool: string, args: Record<string, unknown>, allowed
       scopes: Array.isArray(args.grantScopes)
         ? args.grantScopes.map(String) : ctx.scopes,
       permissionMode: ctx.permissionMode,
+      localPermissionMode: ctx.localPermissionMode,
       permissionRules: ctx.permissionRules,
       confirmTool: ctx.confirmTool,
       allowedTools: PLAN_TOOLS,
@@ -874,9 +877,10 @@ async function phase3Tool(tool: string, args: Record<string, unknown>, dirs: str
   const scopes = ctx.scopes ?? [];
   const category = ["execute_command","cancel_task"].includes(tool) ? "shell"
     : ["write_file","edit_file","move_file","delete_file"].includes(tool) ? "write" : "read";
+  const system = systemModeActive(ctx.localPermissionMode, ctx.permissionMode);
   const guardOpts: GuardOptions = {
-    system: ctx.permissionMode === "system-bypass" && scopes.includes(`system-${category}`),
-    secrets: ctx.permissionMode === "system-bypass" && scopes.includes("system-secrets"),
+    system: system && scopes.includes(`system-${category}`),
+    secrets: system && scopes.includes("system-secrets"),
   };
   const gp = (path: string) => guardPath(dirs, path, guardOpts);
   const gn = (path: string) => guardNewPath(dirs, path, guardOpts);

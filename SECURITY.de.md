@@ -27,6 +27,8 @@ Diese Hinweise gelten für den Geräteagenten `@0ps/mcp@0.4.75`. Der [Paketvergl
 | `folder-bypass` | Freigegebene Aktionen können ohne Einzelbestätigung laufen. Die Ordnerprüfung gilt für die Dateiwerkzeuge. |
 | `system-bypass` | Zusätzliche Systemfreigaben können Zugriffe ausserhalb der Ordner erlauben. Für bestimmte sensible Dateien gibt es ein weiteres Recht. |
 
+**Das Gerät prüft jede Anfrage selbst.** Das Gateway schickt mit jeder Anfrage die Freigaben und den Modus mit, die es für das Gerät gespeichert hat. Der Agent prüft, ob diese Freigaben abdecken, wofür die Anfrage ist: Lesen, Ändern oder ein Befehl. Nennt eine Anfrage einen anderen Modus als den, in dem das Gerät läuft, gilt der strengere von beiden. Zugriffe ausserhalb der Ordner setzen `system-bypass` auf dem Gerät und in der Anfrage voraus.
+
 **Shell-Zugriff ist weitreichend.** Ein freigegebener Befehl startet Prozesse mit den Rechten deines lokalen Benutzerkontos. Die Prüfung des Arbeitsordners und der Befehlseingabe bietet keine Isolation durch das Betriebssystem. Wenn du nur Dateien lesen möchtest, lasse die Shell deaktiviert. Auch lokale Hilfsprogramme wie Git oder PDF- und OCR-Werkzeuge können bei passenden Anfragen starten.
 
 [Regeln](device-agent/src/permissions.ts) · [Befehlsausführung](device-agent/src/command-tree.ts) · [Prozessüberwachung](device-agent/src/command-watchdog.ts) · [Dokumente](device-agent/src/documents.ts)

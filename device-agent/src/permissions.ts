@@ -55,6 +55,36 @@ export function permissionDecision(mode: PermissionMode, rules: PermissionRules,
     ? { action: "allow", category, reason: "Lesen ohne Rueckfrage" }
     : { action: "ask", category, reason: "Immer fragen" };
 }
+const strictness: Record<PermissionAction, number> = { allow: 0, ask: 1, deny: 2 };
+/**
+ * The gateway sends the mode it has stored for the device with every call.
+ * A call can overtake or trail a change of that mode, so the mode it names
+ * and the mode this device runs in can differ. The stricter decision of the
+ * two applies: a call can demand more care than the device, never less.
+ */
+export function strictestDecision(
+  modes: readonly (PermissionMode | undefined)[], rules: PermissionRules, tool: string,
+): PermissionDecision {
+  let result: PermissionDecision | undefined;
+  for (const mode of modes) {
+    if (!mode) continue;
+    const next = permissionDecision(mode, rules, tool);
+    if (!result || strictness[next.action] > strictness[result.action]) result = next;
+  }
+  return result ?? permissionDecision("ask", rules, tool);
+}
+/** Work outside the allowed folders takes both: system-bypass on this device and in the call. */
+export function systemModeActive(local: PermissionMode | undefined, named: PermissionMode | undefined): boolean {
+  return (local ?? named) === "system-bypass" && (named ?? local) === "system-bypass";
+}
+/**
+ * Whether a grant includes what a tool is for: reading, changing or a
+ * command. A right for the whole system counts only where `system` holds.
+ */
+export function grantCovers(scopes: readonly string[], tool: string, system: boolean): boolean {
+  const category = toolCategory(tool);
+  return scopes.includes(category) || (system && scopes.includes(`system-${category}`));
+}
 export function scopesForMode(mode: PermissionMode, rules: PermissionRules, requested: string[]): string[] {
   let scopes = requested.length ? [...requested] : mode === "system-bypass"
     ? ["read", "write", "system-read", "system-write"] : ["read", "write"];
