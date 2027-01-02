@@ -51,7 +51,7 @@ import {
   alreadyRunningText, compareVersions, connectionCheckLines, fetchLatestVersion, localStatus, updateAction, updateNotice,
 } from "./check.js";
 import { terminalDemo, errorBlock, flowHeading, kvLine, loginComparisonBlock, okBlock, pairingCodeBlock, paintHeading, paintLogo, statusLine, styledTerminal, nextStep, warnText, wrapText, clearTerminal, terminalOnlyNotice, terminalText } from "./format.js";
-import { runTool, observeCommand, configureCommandJournal, hasRunningChildren, stopRunningCommands, listRunningCommands, stopRunningCommand, HELLO_READ_FEATURES } from "./tools.js";
+import { runTool, observeCommand, configureCommandJournal, hasRunningChildren, stopRunningCommands, listRunningCommands, stopRunningCommand, helloCapabilities } from "./tools.js";
 import { isChangeTool } from "./file-changes.js";
 import { handleRecovery } from "./recovery.js";
 import { pruneRecovery } from "./recovery-store.js";
@@ -1273,8 +1273,7 @@ async function connect(gateway: string, cfg: Config, configPath: string,
       }
       conn.send({ type: "hello", deviceId: cfg.deviceId, token: cfg.token, permissionMode: mode, agentVersion: AGENT_VERSION, folderSession,
         ...team,
-        ...(personalUpdate
-          ? {startup:true, emergencyStop:true, durableStop:true, commandControl:true, changeProtection:true, readFeatures:HELLO_READ_FEATURES, ...(updates.supported ? {update:true} : {})} : {}),
+        ...helloCapabilities(personalUpdate, updates.supported),
         ...(teamApproval && updates.supported ? {ownerTeamUpdate:true,ownerTeamStartup:true} : {}),
         ...(updateWithoutPrompt !== undefined ? {updateWithoutPrompt} : {}),
         ...(automaticUpdates !== undefined ? {automaticUpdates} : {}),

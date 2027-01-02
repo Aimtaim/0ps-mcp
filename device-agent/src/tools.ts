@@ -542,6 +542,17 @@ export const DEVICE_TOOLS = [...PLAN_TOOLS, "read_bundle"];
 const READ_FEATURES = { sourceSearch: true, scopedFocus: true, bundleFocus: true, bundleTools: BUNDLE_TOOLS } as const;
 export const HELLO_READ_FEATURES = { readBundle: DEVICE_TOOLS.includes("read_bundle"), ...READ_FEATURES } as const;
 
+// What a hello announces. Personal control paths stay off a team connection.
+// expectedState goes out in every mode: runChange checks expectedSha256 and
+// expectedDestinationSha256 whether or not a team folder is shared.
+export function helloCapabilities(personal: boolean, update: boolean) {
+  return {
+    expectedState: true,
+    ...(personal ? {startup:true, emergencyStop:true, durableStop:true, commandControl:true, changeProtection:true,
+      readFeatures:HELLO_READ_FEATURES, ...(update ? {update:true} : {})} : {}),
+  };
+}
+
 interface AuditLocal { ts: number; tool: string; ok: boolean; errorCode?: string; durationMs: number }
 const localAudit: AuditLocal[] = [];
 function auditLocal(tool: string, ok: boolean, t0: number, errorCode?: string) {

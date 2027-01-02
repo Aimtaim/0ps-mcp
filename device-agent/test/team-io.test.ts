@@ -3,9 +3,11 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { homedir, tmpdir } from "node:os";
 import { link, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import { runTeamFile, teamWriteKeys, validTeamFolder, type TeamContext } from "../src/team-io.js";
 import { createToolScheduler } from "../src/scheduler.js";
-import { DEVICE_TOOLS, runTool } from "../src/tools.js";
+import { DEVICE_TOOLS, helloCapabilities, runTool } from "../src/tools.js";
+import { withChangeLock } from "../src/change-lock.js";
 
 async function setup(t: TestContext) {
   const base = await realpath(await mkdtemp(join(tmpdir(), "ops-team-")));
@@ -153,4 +155,47 @@ test("team: scheduler serializes same-file edits, exactly one stale writer loses
   const results=await Promise.allSettled(jobs);
   assert.deepEqual(results.map(r=>r.status),["fulfilled","rejected"]);
   assert.equal(await readFile(join(root,"sample.txt"),"utf8"),"one");
+});
+
+test("hello: every connection announces the expected-state check, a team one no personal control", () => {
+  assert.deepEqual(helloCapabilities(false, true), { expectedState: true });
+  const personal = helloCapabilities(true, true);
+  assert.deepEqual([personal.expectedState, personal.changeProtection, personal.update], [true, true, true]);
+  assert.equal("update" in helloCapabilities(true, false), false);
+});
+
+test("team writes publish inside the change lock they share with the owner's changes", async t => {
+  const { root, run } = await setup(t);
+  const file = join(root, "sample.txt");
+  const sha = createHash("sha256").update(await readFile(file)).digest("hex");
+  let release = () => {};
+  const held = withChangeLock(() => new Promise<void>(resolve => { release = resolve; }));
+  let settled = false;
+  const write = run("edit_file", "sample.txt", { oldText: "middle", newText: "centre", expectedSha256: sha })
+    .finally(() => { settled = true; });
+  try {
+    await new Promise(resolve => setTimeout(resolve, 50));
+    // The new bytes wait in a staging file. The shared name keeps the old content.
+    assert.equal(settled, false);
+    assert.equal(await readFile(file, "utf8"), "first\nmiddle\nend");
+  } finally { release(); }
+  await held;
+  await write;
+  assert.equal(await readFile(file, "utf8"), "first\ncentre\nend");
+});
+
+test("owner and team member change one file at once: one wins, the other gets a conflict", async t => {
+  const { root, run } = await setup(t);
+  const file = join(root, "sample.txt");
+  const sha = createHash("sha256").update(await readFile(file)).digest("hex");
+  // Called directly, without the scheduler: only the change lock serialises the two.
+  const results = await Promise.allSettled([
+    runTool("edit_file", { path: file, oldText: "middle", newText: "owner", expectedSha256: sha }, [root]),
+    run("edit_file", "sample.txt", { oldText: "middle", newText: "team", expectedSha256: sha }),
+  ]);
+  assert.deepEqual(results.map(r => r.status).sort(), ["fulfilled", "rejected"]);
+  const lost = results.find(r => r.status === "rejected") as PromiseRejectedResult;
+  assert.equal((lost.reason as { code?: string }).code, "CONFLICT");
+  const winner = results[0].status === "fulfilled" ? "owner" : "team";
+  assert.equal(await readFile(file, "utf8"), "first\n" + winner + "\nend");
 });

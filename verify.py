@@ -14,8 +14,8 @@ import tempfile
 from release.privacy import clean
 
 ROOT = Path(__file__).resolve().parent / "device-agent"
-VERSION = "0.4.74"
-SRI = "sha512-wT9rYxKhddI8+sanWUKWYaQR+ubgk27PaaF83igmjJi6RAL81NE373NuSPKq9Fo7HOTKxuk0EMB2cgLzvs6VFA=="
+VERSION = "0.4.75"
+SRI = "sha512-pnog8els5f839dcmAjus++7Ks7w0tLW2f4+NKZvnIjhy9idPlvyBIaoA4C05gbIKMhWT7Sb7rMeNRCCKA23Rug=="
 META = {"LICENSE", "README.md", "package.json"}
 
 
